@@ -415,4 +415,4 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 .memory-batch > summary { cursor: pointer; list-style: none; }
 .memory-batch > summary h4 { display: inline; }
 .goal-now { margin: 4px 0; font-size: 13px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
-
+.next-ex.suspended > span:first-child { text-decoration: line-through; color: var(--muted); }

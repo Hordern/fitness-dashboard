@@ -271,7 +271,8 @@ export async function updateLiftingExercise(sessionName, exerciseName, patch, me
     if (!exercise) throw new Error(`No exercise "${exerciseName}" in ${session.name}`);
     const before = Object.fromEntries(fields.map((f) => [f, exercise[f] ?? null]));
     for (const f of fields) exercise[f] = patch[f];
-    delete exercise.derived; // a deliberate edit confirms a derived prescription
+    // A deliberate edit confirms a derived prescription; an automatic raise doesn't.
+    if (meta.author !== "rules-engine") delete exercise.derived;
     const { change_id } = await saveLiftingPlan(client, plan, meta, "update_lift", `${session.name}: ${exercise.name}`, before, Object.fromEntries(fields.map((f) => [f, patch[f]])));
     return { session: session.name, exercise: exercise.name, before, after: patch, change_id };
   });

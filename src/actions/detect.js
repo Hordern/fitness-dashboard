@@ -12,7 +12,7 @@
 // Then monitoring actions are evaluated against the workouts since the change.
 
 import { query } from "../db.js";
-import { recentLifting } from "../lifting/analysis.js";
+import { getLiftingPlan, planExercise, recentLifting } from "../lifting/analysis.js";
 import { activeMemory, exerciseHolds, holdFor } from "../memory/store.js";
 import { activeBlock } from "../plan/store.js";
 import { blockStatus } from "../plan/status.js";
@@ -28,6 +28,7 @@ export async function detectActions(today = localToday()) {
   count("progressions watched", await progressions());
   count("memory suggestions", await observations());
   count("planning", await planning(today));
+  count("unconfirmed prescriptions", await unconfirmedPrescriptions());
   count("data issues", await dataQuality());
   count("outcomes", await evaluateOutcomes(today));
   return notes.length ? notes.join(", ") : "nothing new";
@@ -42,15 +43,19 @@ async function clarifications() {
   for (const s of sessions.filter((x) => x.plan_session && !x.superseded_by)) {
     for (const e of s.exercises.filter((x) => x.next?.clarify && x.next.used_kg)) {
       // The question is about the plan as it is now, not the load frozen with the workout.
-      const current = plan.sessions.find((ps) => ps.name === s.plan_session)?.parts.flatMap((p) => p.exercises).find((pe) => pe.name === e.exercise)?.load_kg;
+      const pe = planExercise(plan, s.plan_session, e.exercise), current = pe?.load_kg;
+      // An unconfirmed (derived) prescription is asked about once, as a whole (unconfirmedPrescriptions).
+      if (pe?.derived) continue;
       // Only if the plan said this load at the time: a load raised since hasn't been tried yet (it's being watched instead).
       if (current == null || current === e.next.used_kg || current !== e.prescribed.load_kg) continue;
+      // A held exercise is intentionally suspended: no load question until the hold is released.
+      if (holdFor(holds, e.exercise)) continue;
       const key = `clarify:${s.plan_session}:${e.exercise}@${plan.updated_at}`;
       keys.push(key);
       n += !!(await propose({
         key, type: "clarification", priority: 1, source: "rules-engine", status: "awaiting", plan_version: plan.updated_at,
         title: `${e.exercise}: keep ${current} kg, or change the plan to ${e.next.used_kg} kg?`,
-        detail: e.next.clarify + (holdFor(holds, e.exercise) ? ` Note the constraint: ${holdFor(holds, e.exercise).text}` : ""),
+        detail: e.next.clarify,
         evidence: { session: s.plan_session, exercise: e.exercise, workout: s.date, done: e.done, prescribed: e.prescribed },
         current_value: { load_kg: current }, proposed_value: { load_kg: e.next.used_kg },
       }));
@@ -116,6 +121,27 @@ async function planning(today) {
   return closeStale("planning:", keys, "No longer due").then(() => keys.length);
 }
 
+// Prescriptions derived from past sessions, not stated by the athlete: one action
+// per plan version to confirm or replace them with the approved plan. Until then
+// they aren't progressed automatically and raise no load questions.
+async function unconfirmedPrescriptions() {
+  const plan = await getLiftingPlan();
+  const derived = (plan?.sessions ?? []).flatMap((ps) => ps.parts.flatMap((p) => p.exercises.filter((e) => e.derived)
+    .map((e) => ({ session: ps.name, exercise: e.name, load_kg: e.load_kg ?? null, sets: e.sets ?? e.sets_max, reps: `${e.reps_min}–${e.reps_max}` }))));
+  const keys = derived.length ? [`confirm-plan@${plan.updated_at}`] : [];
+  if (derived.length) {
+    const sessions = [...new Set(derived.map((d) => d.session))];
+    await propose({
+      key: keys[0], type: "planning", priority: 1, source: "rules-engine", plan_version: plan.updated_at,
+      title: `Confirm ${derived.length} lifting prescriptions (${sessions.join(", ")})`,
+      detail: "These were derived from past sessions, not from your approved plan. Until they're confirmed or replaced, they aren't raised automatically and don't generate load questions. Set them to the approved plan with the planning coach.",
+      evidence: { unconfirmed: derived },
+    });
+  }
+  await closeStale("confirm-plan", keys, "No unconfirmed prescriptions left");
+  return keys.length;
+}
+
 async function dataQuality() {
   const rows = await query(
     `select source, max(finished_at) filter (where ok) as last_ok, (array_agg(message order by started_at desc))[1] as last_message
@@ -136,22 +162,45 @@ async function dataQuality() {
   return keys.length;
 }
 
-// Outcome of a load change, from the frozen checks of the workouts since. Two
-// workouts decide it; by the review date with fewer it's inconclusive.
-export function loadChangeOutcome(checks, { today, review_on }) {
-  const good = ["on_plan", "progress_ready"];
-  if (checks.length >= 2) {
-    const ok = checks.slice(0, 2).filter((c) => good.includes(c.status)).length;
-    if (ok === 2) return { outcome: "achieved", note: `Both workouts since were within the range (${checks.slice(0, 2).map((c) => c.done).join("; ")}).` };
-    if (ok === 0) return { outcome: "not_achieved", note: `Neither workout since reached the range (${checks.slice(0, 2).map((c) => c.done).join("; ")}). Consider going back a step.` };
-    return { outcome: "inconclusive", note: `One of the two workouts since was within the range (${checks.slice(0, 2).map((c) => c.done).join("; ")}).` };
+// Outcome of a load change (feedback v1.2, QA-01). Effectiveness is judged only
+// on workouts that attempted the new load; whether it was attempted (adherence)
+// is recorded separately and never counts as failure.
+//   successful     two attempts at the new load, every prescribed set in range
+//   unsuccessful   two attempts, neither in range
+//   inconclusive   one of two in range, or fewer than two attempts by the review date
+//   not_attempted  two workouts since (or any by the review date), none at the new load
+//   deferred       the exercise is held by a confirmed constraint
+// No outcome suggests going back automatically: each leads to a review.
+const GOOD = ["on_plan", "progress_ready"];
+const topOf = (c) => c.top_kg ?? Math.max(0, ...String(c.done ?? "").split(",").map((s) => parseFloat(s)).filter((n) => !Number.isNaN(n)));
+export const attemptedAt = (c, target) => !target || topOf(c) >= target * (1 - 0.025);
+
+export function loadChangeOutcome(checks, { today, review_on, target_kg = null, held = null }) {
+  const at = target_kg ? `${target_kg} kg` : "the new prescription";
+  const attempts = checks.filter((c) => attemptedAt(c, target_kg));
+  const adherence = { workouts: checks.length, attempted: attempts.length };
+  const list = (cs) => cs.map((c) => c.done).join("; ");
+  const result = (outcome, note) => ({ outcome, note, adherence });
+  if (held) return result("deferred", `Not judged: held by a constraint (${held}).`);
+  if (attempts.length >= 2) {
+    const two = attempts.slice(0, 2), ok = two.filter((c) => GOOD.includes(c.status)).length;
+    if (ok === 2) return result("successful", `Both attempts at ${at} were within the range (${list(two)}).`);
+    if (ok === 0) return result("unsuccessful", `Neither attempt at ${at} reached the range (${list(two)}). Worth a review before changing anything.`);
+    return result("inconclusive", `One of two attempts at ${at} was within the range (${list(two)}).`);
   }
-  if (today >= review_on) return { outcome: "inconclusive", note: `Only ${checks.length} comparable workout${checks.length === 1 ? "" : "s"} by the review date.` };
+  const notTried = checks.filter((c) => !attemptedAt(c, target_kg));
+  if (!attempts.length && (notTried.length >= 2 || (today >= review_on && notTried.length))) {
+    return result("not_attempted", `Not attempted: ${notTried.length} workout${notTried.length === 1 ? "" : "s"} since, none at ${at} (${list(notTried)}). Nothing to judge yet. Why: equipment, a deliberate choice, or should the plan change?`);
+  }
+  if (today >= review_on) return result("inconclusive", checks.length
+    ? `Only ${attempts.length} attempt${attempts.length === 1 ? "" : "s"} at ${at} by the review date (${checks.length} workout${checks.length === 1 ? "" : "s"} since).`
+    : "No comparable workouts by the review date.");
   return null;
 }
 
 async function evaluateOutcomes(today) {
   let n = 0;
+  const holds = await exerciseHolds();
   for (const a of await monitoringActions()) {
     const { session, exercise } = a.evidence ?? {};
     if (!session || !exercise) continue;
@@ -160,9 +209,10 @@ async function evaluateOutcomes(today) {
       `select distinct on (plan_check->>'date') plan_check from gym_sessions
        where plan_check is not null and plan_check->>'plan_session' = $1 and date > $2 order by plan_check->>'date'`, [session, since]);
     const checks = rows.map((r) => r.plan_check.exercises?.find((e) => e.exercise === exercise)).filter((e) => e && e.status !== "missed");
-    const result = loadChangeOutcome(checks, { today, review_on: a.review_on });
+    const held = holdFor(holds, exercise)?.text ?? null;
+    const result = loadChangeOutcome(checks, { today, review_on: a.review_on, target_kg: a.proposed_value?.load_kg ?? null, held });
     if (!result) continue;
-    await recordOutcome(a, { ...result, evidence: { session, exercise, workouts: checks.map((c) => c.done) } });
+    await recordOutcome(a, { ...result, evidence: { session, exercise, target_kg: a.proposed_value?.load_kg ?? null, workouts: checks.map((c) => c.done), adherence: result.adherence } });
     n++;
   }
   return n;

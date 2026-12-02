@@ -8,7 +8,7 @@
 
 import { query } from "../db.js";
 import { updateLiftingExercise } from "../plan/store.js";
-import { checkWorkout, getLiftingPlan, isFrozen, joinParts } from "./analysis.js";
+import { checkWorkout, getLiftingPlan, isFrozen, joinParts, planExercise } from "./analysis.js";
 import { exerciseHolds, holdFor } from "../memory/store.js";
 
 export async function checkLifting({ days = 3 } = {}) {
@@ -28,6 +28,8 @@ export async function checkLifting({ days = 3 } = {}) {
     for (const e of fresh.filter((x) => x.status === "progress_ready" && x.next.load_kg && x.next.load_kg > (x.prescribed.load_kg ?? 0))) {
       const hold = holdFor(holds, e.exercise);
       if (hold) { notes.push(`${e.exercise} held, not raised (${hold.text})`); continue; }
+      // A prescription derived from past sessions isn't the athlete's plan yet: confirm before progressing it.
+      if (planExercise(plan, check.plan_session, e.exercise)?.derived) { notes.push(`${e.exercise} not raised: prescription not confirmed`); continue; }
       await updateLiftingExercise(check.plan_session, e.exercise, { load_kg: e.next.load_kg }, {
         author: "rules-engine",
         reason: `Double progression: every set at the top of ${e.prescribed.reps} at ${e.prescribed.load_kg} kg on ${w.parts.at(-1).date} (${e.done})`,

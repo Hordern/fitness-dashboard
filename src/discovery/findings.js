@@ -18,6 +18,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import * as z from "zod";
 import { query } from "../db.js";
 import { getLiftingPlan, muscleVolumeVsPlan } from "../lifting/analysis.js";
+import { muscleOf } from "../lifting/muscles.js";
 import { exerciseHistoryIn, plateausIn, workoutsSince } from "../lifting/session-detail.js";
 import { crossInsights } from "../insights/cross.js";
 import { activeMemory, exerciseHolds, holdFor, memoryPrompt } from "../memory/store.js";
@@ -46,39 +47,31 @@ export async function runDiscovery(today, { interpret = true } = {}) {
 async function liftingCandidates(plan, today) {
   const workouts = await workoutsSince(120, plan);
   const out = [];
-  // Planned exercises missed in 3 of the last 4 workouts of their session (frozen checks).
-  const checks = await query(
-    `select distinct on (plan_check->>'plan_session', date) plan_check->>'plan_session' as session, date::text, plan_check->'missing' as missing
-     from gym_sessions where plan_check is not null and date >= current_date - 60 order by plan_check->>'plan_session', date desc`);
+  const holds = await exerciseHolds();
+  const isHeld = (name) => !!holdFor(holds, name);
   const skipped = new Set();
-  for (const [session, rows] of Map.groupBy(checks.filter((c) => c.session), (c) => c.session)) {
-    const last4 = rows.slice(0, 4);
-    if (last4.length < 4) continue;
-    const counts = new Map();
-    for (const r of last4) for (const m of r.missing ?? []) counts.set(m.exercise, [...(counts.get(m.exercise) ?? []), r.date]);
-    for (const [exercise, dates] of counts) {
-      if (dates.length < 3) continue;
-      skipped.add(`${session}:${exercise}`);
-      out.push({
-        key: `skipped:${session}:${exercise}`, kind: "plan_divergence", title: `${exercise} skipped in ${dates.length} of the last 4 ${session} workouts`,
-        evidence: { session, exercise, missed_on: dates, workouts: last4.map((r) => r.date) }, sample_size: 4,
-        uncertainty: "JEFIT may not have logged it, or it was swapped for something similar.",
-        proposed_action: "Decide whether it stays in the plan, moves to another day, or is replaced.",
-      });
-    }
+  for (const f of skippedIn(workouts, today, isHeld)) {
+    skipped.add(`${f.session}:${f.exercise}`);
+    out.push({
+      key: `skipped:${f.session}:${f.exercise}`, kind: "plan_divergence", title: `${f.exercise} skipped in ${f.missed_on.length} of the last 4 ${f.session} workouts`,
+      evidence: f, sample_size: 4,
+      uncertainty: "JEFIT may not have logged it, or it was swapped for something similar.",
+      proposed_action: "Decide whether it stays in the plan, moves to another day, or is replaced.",
+    });
   }
   // Muscles persistently short of the plan's weekly sets: under 70% of plan in at
-  // least 3 of the last 4 complete weeks. Names the planned exercises behind it;
-  // one held by a confirmed constraint is named as held, not suggested back.
-  const holds = await exerciseHolds();
-  for (const v of muscleVolumeVsPlan(plan, workouts, today)) {
+  // least 3 of the last 4 complete weeks. Names the planned exercises behind it.
+  // Held exercises leave the planned figure (actual volume still counts) and are
+  // named as held, not suggested back.
+  for (const v of muscleVolumeVsPlan(plan, workouts, today, 4, isHeld)) {
     if (v.weeks_short < 3) continue;
-    const held = v.not_done.filter((x) => holdFor(holds, x.exercise)), free = v.not_done.filter((x) => !holdFor(holds, x.exercise));
+    const held = v.held, free = v.not_done;
     out.push({
       key: `volume:${v.muscle}`, kind: "volume_divergence",
       title: `${v.muscle}: ${v.pct_of_plan}% of the plan's weekly sets over the last 4 weeks`,
-      evidence: { muscle: v.muscle, planned_per_week: v.planned_per_week, weeks: v.weeks, exercises_missing: v.not_done }, sample_size: 4,
-      uncertainty: "Direct working sets only (secondary work not counted); an exercise JEFIT names differently may be missed.",
+      evidence: { muscle: v.muscle, planned_per_week: v.planned_per_week, weeks: v.weeks, exercises_missing: v.not_done, held: v.held }, sample_size: 4,
+      uncertainty: ["Direct working sets only (secondary work not counted); an exercise JEFIT names differently may be missed.",
+        unconfirmedFor(plan, v.muscle) ? `The planned figure includes ${unconfirmedFor(plan, v.muscle)} prescription${unconfirmedFor(plan, v.muscle) === 1 ? "" : "s"} not yet confirmed.` : ""].filter(Boolean).join(" "),
       proposed_action: [
         free.length ? `Mostly from ${free.map((x) => `${x.exercise} (${x.session}, done ${x.done_in_weeks} of 4 weeks)`).join(", ")}: put it back, or move those sets to a session that happens.` : "",
         held.length ? `${held.map((x) => x.exercise).join(", ")} ${held.length === 1 ? "is" : "are"} held by a constraint (${holdFor(holds, held[0].exercise).text}); replace ${held.length === 1 ? "it" : "them"} with something that doesn't conflict, or accept the gap.` : "",
@@ -93,7 +86,7 @@ async function liftingCandidates(plan, today) {
   for (const name of names) {
     const history = exerciseHistoryIn(workouts, plan, name);
     for (const p of plateausIn(history, { today })) {
-      if (skipped.has(`${p.session}:${name}`)) continue;
+      if (skipped.has(`${p.session}:${name}`) || isHeld(name)) continue;
       const recent = history.filter((h) => h.session === p.session).slice(0, 4).map((h) => ({ date: h.date, sets: h.sets }));
       const same = `${p.session}:${JSON.stringify(recent)}`;
       if (seen.has(same)) continue;
@@ -107,6 +100,30 @@ async function liftingCandidates(plan, today) {
     }
   }
   return out;
+}
+
+const unconfirmedFor = (plan, muscle) => plan.sessions.flatMap((ps) => ps.parts.flatMap((p) => p.exercises)).filter((e) => e.derived && muscleOf(e.name) === muscle).length;
+
+// Planned exercises missed in 3 of the last 4 workouts of their session (pure).
+// Counted per workout, not per dated part: a workout split over two days is one
+// workout with one frozen check. A held exercise is intentionally suspended, not missed.
+export function skippedIn(workouts, today, isHeld = () => false) {
+  const recent = workouts.filter((w) => w.parts.at(-1).date >= addDays(today, -60) && w.parts.at(-1).plan_check?.plan_session)
+    .map((w) => ({ check: w.parts.at(-1).plan_check, date: w.parts.map((p) => p.date).join("+"), last: w.parts.at(-1).date }))
+    .sort((a, b) => b.last.localeCompare(a.last));
+  const found = [];
+  for (const [session, rows] of Map.groupBy(recent, (r) => r.check.plan_session)) {
+    const last4 = rows.slice(0, 4);
+    if (last4.length < 4) continue;
+    const counts = new Map();
+    for (const r of last4) for (const m of r.check.missing ?? []) {
+      if (!isHeld(m.exercise)) counts.set(m.exercise, [...(counts.get(m.exercise) ?? []), r.date]);
+    }
+    for (const [exercise, dates] of counts) {
+      if (dates.length >= 3) found.push({ session, exercise, missed_on: dates, workouts: last4.map((r) => r.date) });
+    }
+  }
+  return found;
 }
 
 async function aerobicCandidate(today) {

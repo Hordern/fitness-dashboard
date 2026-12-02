@@ -290,13 +290,13 @@ async function dataStatus() {
 // Lifting: the plan, the lifting block (week, key lifts), this week's sessions
 // against the weekly template, and recent sessions compared with the plan.
 async function liftingSummary() {
-  const { plan, sessions, week_volume } = await recentLifting(14);
+  const { plan, sessions, week_volume, holds } = await recentLifting(14);
   if (!plan?.sessions) return null;
   const today = localDate();
   // The plan's change history: every prescription change, by whom and why.
   const changes = await query(`select at, author, action, target, before, after, reason from plan_changes
                                where action in ('update_lift', 'set_lifting_plan') order by at desc limit 30`);
-  return { plan, block: await liftingBlock(plan, today), week: weekAdherence(plan, sessions, today), week_volume, sessions, changes };
+  return { plan, block: await liftingBlock(plan, today), week: weekAdherence(plan, sessions, today, (n) => holds.some((h) => n.toLowerCase().includes(h.exercise))), week_volume, sessions, changes, holds };
 }
 
 // The active block's label ("Base block 1 · Week 1 of 3 · Build") and minutes

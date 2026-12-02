@@ -172,8 +172,8 @@ export const monitoringActions = () => query(`select ${COLUMNS} from coach_actio
 export async function recordOutcome(a, { outcome, note, evidence }) {
   await query(`update coach_actions set status = 'closed', outcome = $2, outcome_note = $3, updated_at = now() where id = $1`, [a.id, outcome, note]);
   return propose({
-    key: `outcome:${a.id}`, type: "outcome_review", priority: 3, status: "proposed", parent_id: a.id, source: "rules-engine",
+    key: `outcome:${a.id}@${outcome}`, type: "outcome_review", priority: 3, status: "proposed", parent_id: a.id, source: "rules-engine",
     title: `${outcomeWord[outcome]}: ${a.title}`, detail: note, evidence,
   });
 }
-const outcomeWord = { achieved: "Worked", not_achieved: "Didn't work yet", inconclusive: "Not enough data" };
+const outcomeWord = { successful: "Worked", unsuccessful: "Didn't work", not_attempted: "Not tried yet", deferred: "On hold", inconclusive: "Not enough data" };

@@ -262,7 +262,7 @@ create table if not exists coach_actions (
   decided_at      timestamptz,
   review_criteria text,
   review_on       date,
-  outcome         text check (outcome in ('achieved', 'not_achieved', 'inconclusive')),
+  outcome         text check (outcome in ('successful', 'unsuccessful', 'not_attempted', 'deferred', 'inconclusive')),
   outcome_note    text,
   parent_id       int references coach_actions (id),
   plan_change_id  int references plan_changes (id),
@@ -363,3 +363,10 @@ alter table coach_memory add column if not exists exercise text;
 -- What a goal is measured by (a key from src/insights/goals.js), so its card can
 -- show the current value next to Daniel's target.
 alter table coach_memory add column if not exists measure text;
+
+-- Outcome categories (feedback v1.2, QA-01): adherence separate from effectiveness.
+alter table coach_actions drop constraint if exists coach_actions_outcome_check;
+update coach_actions set outcome = 'successful' where outcome = 'achieved';
+update coach_actions set outcome = 'unsuccessful' where outcome = 'not_achieved';
+alter table coach_actions add constraint coach_actions_outcome_check
+  check (outcome in ('successful', 'unsuccessful', 'not_attempted', 'deferred', 'inconclusive'));

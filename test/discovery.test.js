@@ -31,3 +31,24 @@ test("aerobic efficiency: lower HR at the same paces recently is a clear finding
   assert.equal(r.clear, true);
   assert.ok(r.diff < 0);
 });
+
+// Feedback v1.2, QA-02/03: split workouts count once; held exercises aren't missed work.
+const { skippedIn } = await import("../src/discovery/findings.js");
+const wk = (dates, missing, session = "Arms & Shoulders B") => ({
+  parts: dates.map((date) => ({ date, plan_check: { plan_session: session, missing: missing.map((exercise) => ({ exercise })) } })),
+});
+
+test("two split weekend workouts count as two, not four", () => {
+  const ws = [wk(["2026-11-21", "2026-11-22"], ["Face pull"]), wk(["2026-11-28", "2026-11-29"], ["Face pull"])];
+  assert.deepEqual(skippedIn(ws, "2026-12-02"), []); // only 2 workouts: not enough for "3 of the last 4"
+  const four = [wk(["2026-11-07"], ["Face pull"]), wk(["2026-11-14"], []), ...ws];
+  const [f] = skippedIn(four, "2026-12-02");
+  assert.equal(f.workouts.length, 4);
+  assert.deepEqual(f.missed_on, ["2026-11-28+2026-11-29", "2026-11-21+2026-11-22", "2026-11-07"]);
+});
+
+test("a held exercise doesn't create a missed-work finding", () => {
+  const ws = ["2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"].map((d) => wk([d], ["Leg extension"], "Legs B"));
+  assert.equal(skippedIn(ws, "2026-12-02").length, 1);
+  assert.equal(skippedIn(ws, "2026-12-02", (n) => n === "Leg extension").length, 0);
+});

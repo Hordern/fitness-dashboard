@@ -178,3 +178,21 @@ test("muscle volume vs plan: complete weeks only, gaps traced to the exercises n
   assert.equal(tri.not_done.find((x) => x.exercise === "Close-grip bench" && x.session === "Arms B").done_in_weeks, 1);
   assert.equal(tri.not_done.some((x) => x.exercise === "Close-grip bench" && x.session === "Arms A"), false);
 });
+
+test("a held exercise leaves the planned figure but its actual sets still count", () => {
+  const free = muscleVolumeVsPlan(plan, history, "2026-12-09", 2).find((m) => m.muscle === "Triceps");
+  const held = muscleVolumeVsPlan(plan, history, "2026-12-09", 2, (n) => n === "Overhead extension").find((m) => m.muscle === "Triceps");
+  assert.ok(held.planned_per_week < free.planned_per_week);
+  assert.deepEqual(held.weeks.map((w) => w.done), free.weeks.map((w) => w.done));
+  assert.equal(held.not_done.some((x) => x.exercise === "Overhead extension"), false);
+  assert.ok(held.held.some((x) => x.exercise === "Overhead extension"));
+});
+
+test("totals: working and drop sets and volume are defined once and labelled", async () => {
+  const { workoutTotals } = await import("../src/lifting/totals.js");
+  const t = workoutTotals([{ sets: [
+    { type: "warm-up", weight_kg: 60, reps: 10 }, { type: "default", weight_kg: 145, reps: 24 },
+    { type: "default", weight_kg: 145, reps: 24 }, { type: "drop", weight_kg: 115, reps: 13 }, { type: "default", weight_kg: 0, reps: 0 },
+  ] }]);
+  assert.deepEqual(t, { working_sets: 2, working_volume_kg: 6960, drop_sets: 1, drop_volume_kg: 1495, volume_kg: 6960 });
+});

@@ -437,6 +437,9 @@ function lastTimeFor(sessions, sessionName, exName) {
 // (today's counts once it's logged), else next week's first. Each exercise
 // shows its next target from last time, or the prescription.
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// An exercise held by a confirmed constraint (same matching as src/memory/store.js holdFor).
+const heldFor = (lifting, name) => (lifting?.holds ?? []).find((h) => String(name).toLowerCase().includes(h.exercise));
+
 function renderNextGym(lifting) {
   const card = $("nextGymCard");
   const head = (when = "") => `<div class="card-head">${label("Next gym workout", "dumbbell", "--gym")}<span class="when">${when}</span></div>`;
@@ -456,7 +459,8 @@ function renderNextGym(lifting) {
     <div class="block-title">${esc(ps.name)}</div>
     ${ps.parts.flatMap((part) => part.exercises).map((e) => {
       const last = lastTimeFor(sessions, ps.name, e.name);
-      return `<div class="next-ex"><span>${esc(e.name)}</span><span class="muted">${esc(last ? last.next.text : prescription(e))}</span></div>`;
+      const held = heldFor(lifting, e.name);
+      return `<div class="next-ex${held ? " suspended" : ""}"><span>${esc(e.name)}</span><span class="muted">${esc(held ? held.text_shown : last ? last.next.text : prescription(e))}</span></div>`;
     }).join("")}
     ${todays ? `<div class="caption">Today: ${esc(todays.session)}, ${todays.state === "done" ? "done" : `${todays.exercises_done} of ${todays.exercises_total} exercises done`}</div>` : ""}`;
 }
@@ -495,7 +499,7 @@ function renderLiftingPlan(lifting) {
             return `<tr><td>${esc(e.name)}${e.derived ? ' <span class="chip" style="--c: var(--warn)" title="' + esc(e.derived) + '">confirm</span>' : ""}</td>
               <td>${esc(prescription(e))}</td>
               <td>${last ? `${esc(last.done)}<br>${liftChip(last.status)}` : '<span class="muted">—</span>'}</td>
-              <td>${last ? esc(last.next.text) : ""}</td></tr>`;
+              <td>${heldFor(lifting, e.name) ? esc(heldFor(lifting, e.name).text_shown) : last ? esc(last.next.text) : ""}</td></tr>`;
           }).join("")}
         </table></div>`).join("")}
       ${plan.sessions.some((s) => s.parts.some((p) => p.exercises.some((e) => e.derived))) ? '<div class="caption"><span class="chip" style="--c: var(--warn)">confirm</span> prescriptions were derived from your latest session; confirm or change them through Claude.</div>' : ""}
@@ -553,8 +557,8 @@ function renderLiftSessions(lifting) {
     if (!t) return "";
     const v = t.vs_last;
     return `<div class="lift-stats">
-      <div><span class="stat-label">Volume</span><b>${nf(t.volume_kg)} kg</b>${v ? `<span class="${v.volume_pct >= 0 ? "up" : "down"}">${signed(v.volume_pct)} vs ${fmtShort(v.date)}</span>${v.same_exercises_pct != null && Math.abs(v.same_exercises_pct - v.volume_pct) >= 5 ? `<span class="muted">${signed(v.same_exercises_pct)} on the same exercises</span>` : ""}` : ""}</div>
-      <div><span class="stat-label">Working sets</span><b>${t.working_sets}${t.drop_sets ? ` + ${t.drop_sets} drop${t.drop_sets > 1 ? "s" : ""}` : ""}</b></div>
+      <div><span class="stat-label">Working volume</span><b>${nf(t.working_volume_kg ?? t.volume_kg)} kg</b>${v ? `<span class="${v.volume_pct >= 0 ? "up" : "down"}">${signed(v.volume_pct)} vs ${fmtShort(v.date)}</span>${v.same_exercises_pct != null && Math.abs(v.same_exercises_pct - v.volume_pct) >= 5 ? `<span class="muted">${signed(v.same_exercises_pct)} on the same exercises</span>` : ""}` : ""}</div>
+      <div><span class="stat-label">Working sets</span><b>${t.working_sets}</b>${t.drop_sets ? `<span class="muted">+ ${t.drop_sets} drop set${t.drop_sets > 1 ? "s" : ""}${t.drop_volume_kg != null ? `, ${nf(t.drop_volume_kg)} kg` : ""}</span>` : ""}</div>
       ${t.minutes ? `<div><span class="stat-label">Duration</span><b>${t.minutes} min</b></div>` : ""}
     </div>`;
   };
@@ -1096,6 +1100,7 @@ function evidenceLines(type, ev) {
   if (!ev) return [];
   const L = [];
   if (ev.exercise && ev.session) L.push(`${ev.exercise}, ${ev.session}`);
+  if (ev.unconfirmed) L.push(...ev.unconfirmed.map((u) => `${u.session}: ${u.exercise}, ${u.load_kg != null ? `${u.load_kg} kg, ` : ""}${u.sets} sets × ${u.reps}`));
   if (ev.prescribed) L.push(`Plan at the time: ${ev.prescribed.load_kg != null ? `${ev.prescribed.load_kg} kg, ` : ""}${ev.prescribed.sets} sets × ${ev.prescribed.reps}`);
   if (ev.workout && ev.done) L.push(`Done ${fmtShort(ev.workout)}: ${ev.done}`);
   if (ev.from && type === "progression") L.push(`Raised on ${fmtShort(ev.from)}`);

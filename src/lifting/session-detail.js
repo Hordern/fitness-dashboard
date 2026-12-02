@@ -5,15 +5,13 @@
 
 import { query } from "../db.js";
 import { analyseSession, classify, getLiftingPlan, joinParts } from "./analysis.js";
+import { dropSets as drops, workingSets as working, workoutTotals } from "./totals.js";
 
 const TZ = process.env.TZ ?? "Australia/Melbourne";
 const r1 = (n) => (n == null || Number.isNaN(n) ? null : Math.round(n * 10) / 10);
 const clock = (epoch) => new Date(epoch * 1000).toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
 // Epley estimate; only meaningful up to ~12 reps, so higher-rep sets aren't used.
 const e1rm = (kg, reps) => (kg > 0 && reps > 0 && reps <= 12 ? r1(kg * (1 + reps / 30)) : null);
-// JEFIT set types: "warm-up", "default" (working) and "drop" (extra work after a set, counted on its own).
-const working = (ex) => (ex.sets ?? []).filter((s) => s.type !== "warm-up" && s.type !== "drop" && s.reps > 0);
-const drops = (ex) => (ex.sets ?? []).filter((s) => s.type === "drop" && s.reps > 0);
 
 export function exerciseDetail(ex) {
   const sets = ex.sets ?? [];
@@ -94,9 +92,7 @@ export async function liftSessionDetail(session, { plan, history } = {}) {
       minutes: sum("total_time"),
       working_minutes: sum("workout_time"),
       rest_minutes: sum("rest_time"),
-      working_sets: exercises.reduce((a, e) => a + e.working_sets, 0),
-      drop_sets: exercises.reduce((a, e) => a + e.drop_sets, 0),
-      volume_kg: exercises.reduce((a, e) => a + e.volume_kg, 0),
+      ...workoutTotals(session.exercises), // working and drop sets/volume, labelled (totals.js)
       jefit_exertion: parts.length === 1 ? (session.raw?.exertion ?? null) : parts.map((p) => p.raw?.exertion ?? null),
       records_broken: parts.reduce((a, p) => a + (p.raw?.records_broken ?? 0), 0) || null,
     },
