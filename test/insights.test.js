@@ -68,3 +68,40 @@ test("plateau: an exercise not done in the last three weeks isn't a plateau; nor
   assert.equal(plateau(spread, "Legs A", { today: "2026-12-02" }), null);
   assert.ok(plateau(flat, "Legs A", { today: "2026-12-02" }));
 });
+
+// Feedback v1.3: interpretation and today's summary.
+const { bodyInterpretation } = await import("../src/insights/body.js");
+const { todaySummary } = await import("../src/insights/today.js");
+
+test("+0.8 kg with no clear body-fat change: never claims fat gain", () => {
+  const r = bodyInterpretation({ weight_7d: { avg: 82.3, n: 7, prev_avg: 81.5, prev_n: 8, change: 0.8 },
+    fat_30d: { enough: true, verdict: "no clear change", change: 0.3, margin: 0.9, n: 20 }, muscle_90d: { enough: true, verdict: "no clear change", n: 60 } });
+  assert.match(r.finding, /82\.3 kg 7-day average, \+0\.8 kg vs the 7 days before \(7 and 8 weigh-ins\)/);
+  assert.match(r.meaning, /doesn't show fat gain/);
+  assert.doesNotMatch(`${r.finding} ${r.meaning} ${r.next}`, /you (have )?gained fat|fat gain of/i);
+  assert.equal(r.confidence, "low");
+});
+
+test("body interpretation with missing data says so", () => {
+  assert.match(bodyInterpretation({ weight_7d: { avg: null, n: 0 } }).finding, /No weigh-ins/);
+  assert.match(bodyInterpretation({ weight_7d: { avg: 82, n: 3, change: null, prev_n: 0 }, fat_30d: { enough: false } }).composition, /not enough readings/);
+});
+
+test("today's summary: stale sync, holds and unconfirmed constraints are surfaced; works without AI", () => {
+  const now = Date.parse("2026-12-02T08:00:00Z");
+  const s = todaySummary({
+    insights: { date: "2026-12-02", readiness: { score: 89, level: "HIGH", limiter: { label: "Sleep", pct: 64 }, verdict: { tone: "good" } }, load: { ratio: 0.46, verdict: { text: "Lighter than your 4-week average" } } },
+    actions: { clarifications: [1, 2], decisions: [3] },
+    memory: [{ kind: "constraint", confirmed_at: null }],
+    holds: [{ exercise: "leg extension" }],
+    syncs: [{ source: "withings", last_ok: "2026-11-29T00:00:00Z" }, { source: "garmin", last_ok: "2026-12-02T04:00:00Z" }],
+    now,
+  });
+  const text = s.lines.map((l) => l.text).join(" | ");
+  assert.match(text, /Readiness 89 \(high\)\. Sleep is the weakest factor \(64%\)/);
+  assert.match(text, /Leg extension is suspended/);
+  assert.match(text, /1 constraint is suggested but not confirmed/);
+  assert.match(text, /3 decisions waiting/);
+  assert.match(text, /Withings hasn't synced since 29 Nov/);
+  assert.doesNotMatch(text, /Garmin hasn't/);
+});

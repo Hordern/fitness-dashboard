@@ -9,6 +9,13 @@ export const COACH_HOUR_LOCAL = 19;
 const TZ = process.env.TZ ?? "Australia/Melbourne";
 
 export const localDate = (d = new Date()) => d.toLocaleDateString("en-CA", { timeZone: TZ });
+// The end of a local day (midnight after `today`), as epoch ms. Day-based views
+// anchor to it so they read the same all day.
+export function localDayEnd(today = localDate()) {
+  const utcMidnight = Date.parse(`${today}T00:00:00Z`) + 86_400_000;
+  const asLocal = Date.parse(new Date(utcMidnight).toLocaleString("sv-SE", { timeZone: TZ }).replace(" ", "T") + "Z");
+  return utcMidnight - (asLocal - utcMidnight);
+}
 export const localHour = (d = new Date()) => Number(d.toLocaleString("en-GB", { timeZone: TZ, hour: "2-digit", hour12: false }));
 
 // The next scheduled sync after `now`, as an ISO timestamp.

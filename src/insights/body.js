@@ -45,3 +45,27 @@ export function bodyComposition(weights, now = Date.now()) {
     muscle_90d: periodTrend(weights, "muscle_kg", 90, now),    // kg
   };
 }
+
+// What the numbers mean, in words (feedback v1.3): what changed, what it can and
+// can't show, and what would help. Rule-based; weight alone never reads as fat
+// gain or loss, and explanations are possibilities, not diagnoses.
+export function bodyInterpretation(b) {
+  const w = b?.weight_7d, fat = b?.fat_30d, muscle = b?.muscle_90d;
+  if (!w || w.avg == null) return { finding: "No weigh-ins in the last 7 days.", next: "Weigh in to see the trend." };
+  const sign = (v) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(1)}`;
+  const change = w.change != null && w.prev_n
+    ? `${w.avg.toFixed(1)} kg 7-day average, ${sign(w.change)} kg vs the 7 days before (${w.n} and ${w.prev_n} weigh-ins).`
+    : `${w.avg.toFixed(1)} kg 7-day average (${w.n} weigh-ins; not enough the week before to compare).`;
+  const word = (t) => (!t?.enough ? "not enough readings" : t.verdict);
+  const comp = `Body fat (30 days): ${word(fat)}. Muscle mass (90 days): ${word(muscle)}.`;
+  const clearComp = (fat?.enough && fat.verdict !== "no clear change") || (muscle?.enough && muscle.verdict !== "no clear change");
+  const moved = w.change != null && Math.abs(w.change) >= 0.5;
+  const meaning = !moved
+    ? "Weight is steady week to week."
+    : clearComp
+      ? `The composition trends moved too (body fat ${fat.verdict}, muscle ${muscle?.enough ? muscle.verdict : "unclear"}); scale estimates of composition are rough, so read them as a direction, not an amount.`
+      : `With no clear body-fat or muscle change, this doesn't show fat ${w.change > 0 ? "gain" : "loss"}. Week-to-week weight moves with water, glycogen, food in the gut, salt, training and measurement timing.`;
+  const next = !moved ? "Nothing to act on." : "Watch the 7-day average for another week or two before reading anything into it.";
+  return { finding: change, composition: comp, meaning, next, confidence: clearComp ? "moderate" : "low" };
+}
+

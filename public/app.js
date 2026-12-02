@@ -4,6 +4,8 @@ const HR_GUIDE = 148;
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const $ = (id) => document.getElementById(id);
+// Palette preview while the v1.3 palette is being chosen: ?palette=cool.
+try { const p = new URLSearchParams(location.search).get("palette"); if (p === "cool") document.documentElement.dataset.palette = "cool"; } catch {}
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const todayIso = () => new Date().toLocaleDateString("en-CA");
 const asDate = (d) => new Date(d.slice(0, 10) + "T00:00:00");
@@ -74,15 +76,25 @@ function ring(value, max, color, text = `/${max}`, size = 76) {
 // Sparkline: the last 14 days as a line, real values only. Each point has a
 // title (hover, or tap-and-hold) with its date and value. Fewer than 7 readings:
 // no line, rather than one drawn from too little data.
-function spark(rows, key, color, fmt = (n) => n, { days = 14, min = 7, w = 132, h = 30 } = {}) {
-  const since = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+// A daily series over a fixed window (the last `days` days, so a missing day,
+// even the latest, shows as a gap in the line). `daily: false` is for irregular
+// series (e.g. one point per workout): the axis runs first to last, no gaps.
+function spark(rows, key, color, fmt = (n) => n, { days = 14, min = 7, w = 132, h = 30, daily = true } = {}) {
+  const DAY = 86_400_000;
+  const since = new Date(Date.now() - days * DAY).toISOString().slice(0, 10);
   const pts = rows.filter((r) => String(r.date).slice(0, 10) > since && r[key] != null).map((r) => ({ date: String(r.date).slice(0, 10), v: Number(r[key]) }));
   if (pts.length < min) return `<div class="spark-none">Not enough readings for a ${days}-day trend</div>`;
   const lo = Math.min(...pts.map((p) => p.v)), hi = Math.max(...pts.map((p) => p.v)), span = hi - lo || 1;
-  const t0 = Date.parse(pts[0].date), t1 = Math.max(Date.parse(pts.at(-1).date), t0 + 1);
-  const xy = pts.map((p) => [3 + ((Date.parse(p.date) - t0) / (t1 - t0)) * (w - 6), h - 4 - ((p.v - lo) / span) * (h - 8)]);
-  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Last 14 days: ${esc(pts.map((p) => fmt(p.v)).join(", "))}">
-    <polyline points="${xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}" fill="none" stroke="var(${color})" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+  const t0 = daily ? Date.parse(since) + DAY : Date.parse(pts[0].date);
+  const t1 = daily ? Date.parse(todayIso()) : Math.max(Date.parse(pts.at(-1).date), t0 + 1);
+  const xy = pts.map((p) => [3 + ((Date.parse(p.date) - t0) / (t1 - t0 || 1)) * (w - 6), h - 4 - ((p.v - lo) / span) * (h - 8)]);
+  // Break the line wherever a day is missing.
+  const runs = [[]];
+  xy.forEach((pt, i) => { if (daily && i && Date.parse(pts[i].date) - Date.parse(pts[i - 1].date) > 1.5 * DAY) runs.push([]); runs.at(-1).push(pt); });
+  const missing = daily ? days - pts.length : 0;
+  const summary = `${daily ? `Last ${days} days` : `Last ${pts.length}`}: ${pts.length} readings from ${fmt(lo)} to ${fmt(hi)}, latest ${fmt(pts.at(-1).v)} on ${fmtShort(pts.at(-1).date)}${missing > 0 ? `; ${missing} day${missing === 1 ? "" : "s"} missing` : ""}`;
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(summary)}">
+    ${runs.map((r) => r.length > 1 ? `<polyline points="${r.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}" fill="none" stroke="var(${color})" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>` : `<circle cx="${r[0][0].toFixed(1)}" cy="${r[0][1].toFixed(1)}" r="1.4" fill="var(${color})"/>`).join("")}
     ${xy.map(([x, y], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${i === xy.length - 1 ? 2.8 : 6}" fill="${i === xy.length - 1 ? `var(${color})` : "transparent"}"><title>${esc(fmtShort(pts[i].date))}: ${esc(fmt(pts[i].v))}</title></circle>`).join("")}
   </svg>`;
 }
@@ -123,7 +135,7 @@ function metricCard({ title, icon, color, date, value, unit, viz, verdict, capti
     <div class="card-head">${label(title, icon, color)}<span class="when">${date && date.slice(0, 10) !== todayIso() ? relDay(date) : ""}</span></div>
     <div class="metric">
       <div><span class="big">${value ?? "—"}</span>${value != null && unit ? `<span class="unit">${unit}</span>` : ""}</div>
-      ${viz ?? ""}
+      ${viz || ""}
     </div>
     ${verdict ? `<div class="verdict" style="--c: var(${TONE[verdict.tone] ?? "--muted"})"><i></i>${esc(verdict.text)}</div>` : ""}
     <div class="caption">${caption ?? ""}</div>
@@ -131,20 +143,87 @@ function metricCard({ title, icon, color, date, value, unit, viz, verdict, capti
   </div>`;
 }
 
-// Fitness → the morning reading: Claude's plain-words take on the four numbers.
-function renderReading(reading) {
-  const el = $("reading");
-  if (!reading) return (el.hidden = true);
-  const when = reading.date === todayIso() ? `This morning, ${new Date(reading.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : relDay(reading.date);
-  el.hidden = false;
-  el.innerHTML = `<div class="card-head">${label("Today's reading", "spark", "--coach")}<span class="when">${esc(when)}</span></div>
-    <div class="reading-headline">${esc(reading.headline)}</div>
-    <p class="reading-body">${esc(reading.body)}</p>`;
+// Fitness → Today's intelligence: what the data shows (rules, always there),
+// then Claude's morning reading, labelled and dated, if there is one.
+const TONE_VAR = { good: "--ok", watch: "--warn", attention: "--attention", info: "--info" };
+function renderIntel(reading, today) {
+  const lines = today?.lines ?? [];
+  const readingWhen = reading && (reading.date === todayIso()
+    ? `this morning, ${new Date(reading.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+    : `from ${relDay(reading.date).toLowerCase()}, not today`);
+  $("intelCard").innerHTML = `<div class="card-head">${label("Today's intelligence", "spark", "--accent")}<span class="when">${today?.observed ? `Data from ${relDay(today.observed).toLowerCase()}` : ""}</span></div>
+    ${lines.length ? `<ul class="intel-lines">${lines.map((l) => `<li style="--c: var(${TONE_VAR[l.tone] ?? "--info"})"><i aria-hidden="true"></i><span>${l.href ? `<a href="${l.href}">${esc(l.text)}</a>` : esc(l.text)}</span></li>`).join("")}</ul>` : '<div class="empty">No readings for today yet.</div>'}
+    ${reading ? `<div class="intel-reading"><div class="reading-headline">${esc(reading.headline)}</div><p class="reading-body">${esc(reading.body)}</p>
+      <div class="caption">Claude's reading, ${esc(readingWhen)}. An interpretation of the numbers above, not a measurement.</div></div>` : ""}`;
+}
+
+// Fitness → Discovery: open findings, related ones together (a muscle's volume
+// gap with the skipped exercises behind it), held exercises named as held.
+function renderDiscoverySummary(findings = []) {
+  const open = findings.filter((f) => f.status === "open");
+  const volume = open.filter((f) => f.kind === "volume_divergence").map((v) => {
+    const ev = v.evidence ?? {}, done = (ev.weeks ?? []).reduce((a, w) => a + w.done, 0);
+    const pct = ev.planned_per_week ? Math.round((done / (ev.planned_per_week * (ev.weeks?.length || 4))) * 100) : null;
+    const related = open.filter((f) => f.kind === "plan_divergence" && (ev.exercises_missing ?? []).some((x) => x.exercise === f.evidence?.exercise && x.session === f.evidence?.session));
+    return { v, pct, related, held: ev.held ?? [] };
+  }).sort((a, b) => (a.pct ?? 100) - (b.pct ?? 100));
+  const grouped = new Set(volume.flatMap((g) => [g.v.key, ...g.related.map((r) => r.key)]));
+  const rest = open.filter((f) => !grouped.has(f.key));
+  const kinds = Object.entries(Object.groupBy(rest, (f) => ({ plan_divergence: "skipped", plateau: "plateau" })[f.kind] ?? "other")).map(([k, l]) => `${l.length} ${k}`).join(", ");
+  $("discoverySummary").innerHTML = `<div class="card-head">${label("Discovery", "spark", "--info")}<a class="when" href="#coach">Open in Coach ›</a></div>
+    ${volume.length ? volume.slice(0, 3).map((g) => `<div class="finding-row">
+        <div class="finding-top"><span>${esc(g.v.evidence?.muscle ?? g.v.title)}</span><b>${g.pct ?? "?"}% of planned sets</b></div>
+        <div class="bar" role="img" aria-label="${g.pct}% of planned weekly sets, last 4 weeks"><span style="width: ${Math.min(100, g.pct ?? 0)}%"></span></div>
+        <div class="caption">${[g.related.length ? `${g.related.map((r) => `${esc(r.evidence.exercise)} skipped (${esc(r.evidence.session)}, ${r.evidence.missed_on?.length} of 4)`).join("; ")}` : "",
+          g.held.length ? `${g.held.map((h) => esc(h.exercise)).join(", ")} held on purpose` : ""].filter(Boolean).join(" · ") || "Last 4 weeks, direct working sets"}</div>
+      </div>`).join("") : '<div class="empty">No volume gaps found.</div>'}
+    ${kinds ? `<div class="caption">Also open: ${kinds}. Findings are patterns in the data to review, not verified deficits.</div>` : ""}`;
+}
+
+// Fitness → Body composition: the rolling trends and what they can and can't show.
+function renderBodySummary(b) {
+  const el = $("bodySummary"), i = b?.interpretation, w = b?.weight_7d;
+  el.innerHTML = `<div class="card-head">${label("Body composition", "scale", "--weight")}<a class="when" href="#trends">Trends ›</a></div>
+    ${w?.avg != null ? `<div class="metric-line"><span class="big">${w.avg.toFixed(1)}</span><span class="unit">kg</span>
+      ${w.change != null ? `<span class="delta">${w.change > 0 ? "+" : w.change < 0 ? "−" : "±"}${Math.abs(w.change).toFixed(1)} kg</span>` : ""}</div>
+      <div class="caption">7-day average vs the 7 days before (${w.n} and ${w.prev_n} weigh-ins)</div>` : ""}
+    ${i ? `<p class="interp">${esc(i.composition ?? "")} ${esc(i.meaning ?? i.finding)}</p>${i.next ? `<div class="caption">${esc(i.next)}</div>` : ""}` : '<div class="empty">No weigh-ins yet.</div>'}
+    ${aiInterpretation(b?.ai)}`;
+}
+
+// Claude's interpretation of the same evidence (cached by evidence hash). Shown
+// only while it matches today's data; the calculated reading above always stands.
+function aiInterpretation(ai) {
+  if (!ai) return "";
+  const when = new Date(ai.interpreted_at).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  if (!ai.current) return `<div class="caption ai-stale">Claude's interpretation (${esc(when)}) is out of date: the data has changed since. It updates on the next sync, budget permitting.</div>`;
+  return `<details class="ai-interp"><summary>Claude's interpretation <span class="caption">· ${esc(ai.confidence)} confidence · ${esc(when)}${ai.observed_until ? `, data to ${esc(new Date(ai.observed_until + "T12:00:00").toLocaleDateString("en-AU", { day: "numeric", month: "short" }))}` : ""}</span></summary>
+    <p>${esc(ai.finding)}</p>
+    ${ai.contributors?.length ? `<div class="caption">Possible contributors (hypotheses, not diagnoses):</div><ul>${ai.contributors.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
+    <p><b>Next:</b> ${esc(ai.next)}</p>
+    ${ai.question ? `<p class="caption">Worth knowing: ${esc(ai.question)}</p>` : ""}
+  </details>`;
+}
+
+// Fitness → Training: today's and the next workout, done vs prescribed, active holds.
+function renderTrainingSummary(lifting) {
+  const el = $("trainingSummary");
+  if (!lifting?.plan) return (el.innerHTML = `<div class="card-head">${label("Training", "dumbbell", "--gym")}</div><div class="empty">No lifting plan yet.</div>`);
+  const t = todayIso();
+  const today = lifting.week.find((w) => w.dates.includes(t));
+  const next = lifting.week.find((w) => w.date > t && !w.dates.length);
+  const holds = lifting.holds ?? [];
+  el.innerHTML = `<div class="card-head">${label("Training", "dumbbell", "--gym")}<a class="when" href="#training">Training ›</a></div>
+    <div class="summary-rows">
+      <div><span class="muted">Today</span><b>${today ? esc(today.session) : "Rest or not logged"}</b>${today ? `<span class="caption">${today.exercises_done} of ${today.exercises_total} exercises recorded</span>` : ""}</div>
+      <div><span class="muted">Next</span><b>${next ? esc(next.session) : "Next week"}</b>${next ? `<span class="caption">${esc(relDay(next.date))}</span>` : ""}</div>
+    </div>
+    ${holds.length ? `<div class="caption hold-note">Suspended on purpose: ${holds.map((h) => esc(h.exercise)).join(", ")}</div>` : ""}`;
 }
 
 function renderHealth({ health, weights, insights }) {
   const latest = (key) => [...health].reverse().find((h) => h[key] != null);
-  const waiting = "Waiting for the first Garmin sync";
+  const waiting = health.length ? "No reading yet today" : "Waiting for the first Garmin sync";
   const { readiness: rd, hrv, resting_hr: rhr, load } = insights ?? {};
   const sleep = latest("sleep_s");
   const battery = latest("body_battery");
@@ -1162,9 +1241,9 @@ function renderActions(c) {
   const planning = c.decisions.filter((a) => a.type === "planning" || a.type === "investigation");
   const outcomes = c.decisions.filter((a) => a.type === "outcome_review");
   const needs = $("needsYou");
-  needs.hidden = !waiting.length;
   const group = (n, one, many) => (n ? `<li>${n} ${n === 1 ? one : many}</li>` : "");
-  needs.innerHTML = `<div class="card-head">${label("Needs you", "spark", "--accent")}<a class="when" href="#coach">Open in Coach ›</a></div>
+  needs.innerHTML = `<div class="card-head">${label("Action centre", "spark", "--accent")}<a class="when" href="#coach">${waiting.length ? `${waiting.length} waiting · ` : ""}Open in Coach ›</a></div>
+    ${!waiting.length ? '<div class="empty">Nothing needs you right now.</div>' : ""}
     <ul class="needs-list">${planning.map((a) => `<li><b>${esc(a.title)}</b></li>`).join("")}
       ${group(c.clarifications.length, "question about a plan load", "questions about plan loads")}
       ${group(outcomes.length, "result of a change to look at", "results of changes to look at")}
@@ -1205,8 +1284,13 @@ function renderActions(c) {
 function renderGoals(memory = [], { values = {}, measures = {} } = {}) {
   const goals = memory.filter((m) => m.kind === "goal" && m.confirmed_at);
   const card = $("goalsCard");
-  card.hidden = !goals.length;
-  if (!goals.length) return;
+  // No confirmed goal: a prompt, not an empty card or an invented target.
+  if (!goals.length) {
+    const suggested = memory.filter((m) => m.kind === "goal" && !m.confirmed_at).length;
+    card.innerHTML = `<div class="card-head">${label("Goals", "spark", "--accent")}</div>
+      <div class="caption">No measurable goals yet.${suggested ? ` ${suggested} suggested goal${suggested === 1 ? " is" : "s are"} waiting in <a href="#coach">Coach › Action centre</a>: confirm, then set a target and a review date here.` : " Add one in Coach › Shared memory."}</div>`;
+    return;
+  }
   card.innerHTML = `<div class="card-head">${label("Goals", "spark", "--accent")}<span class="when">${goals.length}</span></div>
     ${goals.map((g) => `<div class="goal">
       <div>${esc(g.text)}</div>
@@ -1272,7 +1356,7 @@ async function openExercise(name) {
   card.innerHTML = `<div class="card-head">${label(d.exercise, "dumbbell", "--gym")}<button class="icon-btn" id="closeExercise" aria-label="Close">×</button></div>
     ${d.prescriptions.length ? `<div class="caption">Plan: ${d.prescriptions.map((p) => `${esc(p.session)} ${p.load_kg != null ? `${p.load_kg} kg ` : ""}${p.sets} × ${p.reps}`).join(" · ")}</div>` : ""}
     ${d.plateaus.map((p) => `<div class="clarify">Possible plateau. ${esc(p.text)} Best before: ${esc(p.best_before)}.</div>`).join("")}
-    ${e1.length >= 3 ? `<div class="trend-row"><span class="muted">Estimated 1RM, last ${e1.length}</span>${spark(e1.map((h) => ({ date: h.date, v: h.best_e1rm_kg })), "v", "--gym", (n) => `${n} kg`, { days: 400, min: 3, w: 180, h: 34 })}</div>` : ""}
+    ${e1.length >= 3 ? `<div class="trend-row"><span class="muted">Estimated 1RM, last ${e1.length}</span>${spark(e1.map((h) => ({ date: h.date, v: h.best_e1rm_kg })), "v", "--gym", (n) => `${n} kg`, { days: 400, min: 3, w: 180, h: 34, daily: false })}</div>` : ""}
     <div class="table-wrap"><table class="lift-table">
       <tr><th>Date</th><th>Session</th><th>Working sets</th><th>e1RM</th><th>Volume</th><th>Drop-off</th><th>Rest</th></tr>
       ${d.history.slice(0, 20).map((h) => `<tr><td>${fmtShort(h.date)}</td><td>${esc(h.session ?? "")}</td>
@@ -1594,7 +1678,10 @@ async function main() {
   renderStatus(data.status);
   renderCheckin(data.checkins ?? []);
   renderAlerts(data.alerts);
-  renderReading(data.reading);
+  renderIntel(data.reading, data.today);
+  renderDiscoverySummary(data.findings);
+  renderBodySummary(data.body);
+  renderTrainingSummary(data.lifting);
   renderHealth(data);
   renderNote(data.note, data.planChanges ?? []);
   renderMemory(data.memory);

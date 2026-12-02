@@ -26,6 +26,12 @@
   --ok: #3fa66b;
   --warn: #d38a1b;
   --bad: #d6335a;
+  --info: #5b7fa6;       /* neutral information */
+  --attention: #b8873a;  /* needs a look, not alarming */
+
+  /* Shared sizes (feedback v1.3). */
+  --radius: 16px;
+  --gap: 16px;
 
   /* Header wash: peach → rose → sage, soft over the stone background. */
   --wash: radial-gradient(70% 130% at 0% 0%, #f3d2bf 0%, transparent 62%),
@@ -34,6 +40,35 @@
 
   --serif: "Cormorant Garamond", Georgia, serif;
   --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+
+/* The v1.3 reference palette: cool slate and teal, muted accents. Only the
+   colour tokens change; every component reads them. (Preview: ?palette=cool) */
+:root[data-palette="cool"] {
+  --bg: #f5f7f8;
+  --card: #ffffff;
+  --text: #172d40;
+  --muted: #637383;
+  --line: #e3e8ec;
+  --track: #edf1f3;
+  --accent: #398574;
+  --shadow: 0 1px 2px rgba(23, 45, 64, 0.04), 0 6px 18px rgba(23, 45, 64, 0.05);
+  --heart: #b5555b;
+  --hrv: #648dad;
+  --ready: #398574;
+  --sleep: #648dad;
+  --weight: #bd9753;
+  --load: #bd9753;
+  --run: #398574;
+  --gym: #4f7896;
+  --coach: #398574;
+  --ok: #398574;
+  --warn: #bd9753;
+  --bad: #b5555b;
+  --info: #648dad;
+  --attention: #bd9753;
+  --wash: radial-gradient(70% 130% at 0% 0%, #e2ecef 0%, transparent 62%),
+          radial-gradient(60% 130% at 100% 0%, #dcebe6 0%, transparent 62%);
 }
 
 * { box-sizing: border-box; }
@@ -49,7 +84,7 @@ a { color: inherit; }
 .muted { color: var(--muted); }
 
 /* Layout: floating glass sidebar + content column. */
-.layout { position: relative; display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 32px; max-width: 1240px; margin: 0 auto; padding: 20px; }
+.layout { position: relative; display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 32px; max-width: 1360px; margin: 0 auto; padding: 20px 24px; }
 .sidebar {
   position: sticky; top: 20px; align-self: start; height: calc(100vh - 40px);
   display: flex; flex-direction: column; padding: 20px 12px;
@@ -77,16 +112,16 @@ main { min-width: 0; padding-top: 36px; }
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--card) 65%, transparent);
 }
 h1 { font: 500 46px/1 var(--serif); margin: 0 0 6px; letter-spacing: -0.015em; }
-h2 { font: 600 30px/1.1 var(--serif); margin: 40px 0 14px; letter-spacing: -0.01em; }
+h2 { font: 600 28px/1.1 var(--serif); margin: 40px 0 14px; letter-spacing: -0.01em; }
 section:first-of-type h2 { margin-top: 0; }
 
 /* Cards. */
-.cards { display: grid; gap: 14px; margin-bottom: 14px; }
+.cards { display: grid; gap: var(--gap); margin-bottom: var(--gap); }
 .cards-3 { grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); }
 .cards-2 { grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
 .card {
-  background: var(--card); border-radius: 22px; padding: 16px 18px 18px; box-shadow: var(--shadow);
-  margin-bottom: 14px; min-width: 0; transition: transform 0.2s, box-shadow 0.2s;
+  background: var(--card); border-radius: var(--radius); padding: 16px 18px 18px; box-shadow: var(--shadow);
+  margin-bottom: var(--gap); min-width: 0; transition: transform 0.2s, box-shadow 0.2s;
 }
 .cards .card { margin-bottom: 0; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
@@ -96,7 +131,7 @@ section:first-of-type h2 { margin-top: 0; }
 
 /* Metric card: number on the left, its gauge or sparkline on the right. */
 .metric { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 84px; }
-.big { font-size: 38px; font-weight: 600; letter-spacing: -0.03em; line-height: 1; }
+.big { font-size: 34px; font-weight: 600; letter-spacing: -0.03em; line-height: 1; }
 .unit { font-size: 15px; font-weight: 600; color: var(--muted); margin-left: 3px; letter-spacing: 0; }
 .caption { font-size: 13px; color: var(--muted); margin-top: 8px; }
 /* Fitness cards: today against your normal */
@@ -395,7 +430,8 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 
 /* 14-day sparklines on the Fitness cards (real readings only) */
 .trend-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 11px; }
-.spark { display: block; overflow: visible; }
+.spark { display: block; overflow: visible; flex: 0 1 auto; min-width: 0; max-width: 100%; height: auto; }
+.trend-row > .muted { flex: none; }
 .spark circle { cursor: default; }
 .spark-none { font-size: 11px; color: var(--muted); }
 .vol-sec { margin-left: 6px; font-size: 11px; color: var(--muted); }
@@ -416,3 +452,34 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 .memory-batch > summary h4 { display: inline; }
 .goal-now { margin: 4px 0; font-size: 13px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
 .next-ex.suspended > span:first-child { text-decoration: line-through; color: var(--muted); }
+
+/* ---------- Home (feedback v1.3) ---------- */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.intel-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.intel-lines li { display: flex; gap: 10px; align-items: baseline; font-size: 15px; }
+.intel-lines li i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; transform: translateY(-1px); }
+.intel-lines a { text-decoration: none; }
+.intel-lines a:hover { text-decoration: underline; }
+.intel-reading { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.intel-reading .reading-headline { font-size: 19px; }
+.finding-row { margin-bottom: 12px; }
+.finding-top { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+.finding-top b { font-weight: 600; white-space: nowrap; }
+.bar { height: 6px; border-radius: 3px; background: var(--track); margin: 6px 0 2px; overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--info); border-radius: 3px; }
+.finding-row .caption { margin-top: 2px; }
+.metric-line { display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; }
+.delta { margin-left: 10px; font-weight: 600; font-size: 15px; color: var(--text); }
+.interp { margin: 10px 0 0; font-size: 14px; line-height: 1.5; }
+.summary-rows { display: grid; gap: 10px; }
+.summary-rows > div { display: grid; grid-template-columns: 56px 1fr; column-gap: 10px; align-items: baseline; }
+.summary-rows .caption { grid-column: 2; margin-top: 0; }
+.hold-note { color: var(--attention); font-weight: 500; }
+
+
+/* Claude's interpretation under a calculated reading (v1.3 contextual intelligence) */
+.ai-interp { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.ai-interp summary { cursor: pointer; font-weight: 600; }
+.ai-interp p, .ai-interp ul { margin: 8px 0; }
+.ai-interp ul { padding-left: 20px; }
+.ai-stale { margin-top: 10px; }

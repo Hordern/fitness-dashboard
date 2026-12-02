@@ -6,13 +6,15 @@ import { pool, query, recordSync } from "./db.js";
 import { syncData } from "./sync.js";
 import { dailyReadiness } from "./coach/readiness.js";
 import { runNightlyCoach } from "./coach/nightly-coach.js";
-import { COACH_HOUR_LOCAL, localDate, localHour } from "./schedule.js";
+import { COACH_HOUR_LOCAL, localDate, localDayEnd, localHour } from "./schedule.js";
 import { activeBlock } from "./plan/store.js";
 import { blockStatus } from "./plan/status.js";
 import { reviewBlock } from "./coach/review.js";
 import { checkLifting } from "./lifting/coach.js";
 import { reviewLifting } from "./lifting/review.js";
 import { writeReading } from "./health/reading.js";
+import { bodyEvidence, interpret } from "./insights/interpret.js";
+import { activeMemory } from "./memory/store.js";
 import { detectActions } from "./actions/detect.js";
 import { skippable } from "./ai/runs.js";
 import { runDiscovery } from "./discovery/findings.js";
@@ -23,6 +25,13 @@ await syncData();
 // The morning reading of the Fitness numbers, once today's readiness has synced.
 const today = localDate();
 await recordSync("reading", () => skippable(() => writeReading(today)));
+
+// Body-composition interpretation: Claude is called only when the evidence
+// (weigh-ins, trends, confirmed memory) has changed since the last one.
+await recordSync("interpret", async () => {
+  const weights = await query(`select measured_at, weight_kg, fat_ratio, muscle_kg from weights where measured_at >= now() - interval '100 days' order by measured_at`);
+  return skippable(() => interpret(bodyEvidence(weights, await activeMemory(), localDayEnd(today))));
+});
 
 // Coach runs once a day: on the 7pm sync, or the 10pm one if 7pm failed.
 const [{ done }] = await query(

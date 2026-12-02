@@ -8,8 +8,8 @@ import { mountMcp } from "./mcp.js";
 import { activeBlock, pauseRunning, recentChanges, resumeRunning } from "./plan/store.js";
 import { latestOpenChat, lockIn, sendMessage, startChat } from "./coach/planning-chat.js";
 import { recentCheckins, saveCheckin } from "./coach/checkins.js";
-import { isSyncing, requestSync } from "./sync.js";
-import { localDate, nextSync } from "./schedule.js";
+import { SOURCES, isSyncing, requestSync } from "./sync.js";
+import { localDate, localDayEnd, nextSync } from "./schedule.js";
 import { TYPE_LABEL } from "./coach/review.js";
 import { liftingBlock, recentLifting, weekAdherence } from "./lifting/analysis.js";
 import { DASHBOARD, maxHistoryDays } from "./dashboard-config.js";
@@ -19,7 +19,9 @@ import { liftingWorkbook } from "./lifting/workbook.js";
 import { mountAuth, requireAuth } from "./auth.js";
 import { ask, closeChat, latestChat } from "./coach/ask.js";
 import { activeMemory, addMemory, confirmMemory, retireMemory, updateGoal } from "./memory/store.js";
-import { bodyComposition } from "./insights/body.js";
+import { bodyComposition, bodyInterpretation } from "./insights/body.js";
+import { todaySummary } from "./insights/today.js";
+import { bodyEvidence, cachedInterpretation } from "./insights/interpret.js";
 import { crossInsights } from "./insights/cross.js";
 import { GOAL_MEASURES, goalValue } from "./insights/goals.js";
 import { adminReport } from "./admin/report.js";
@@ -120,15 +122,15 @@ app.get("/api/dashboard", async (_req, res, next) => {
       recentCheckins(7),
       query(`select date::text, flags, actions from readiness order by date desc limit 1`),
     ]);
+    const [lifting, insights, memory, actions, lastOk] = await Promise.all([liftingSummary(), healthInsights(), activeMemory(), actionCentre(),
+      query(`select source, max(finished_at) filter (where ok) as last_ok from sync_runs where source = any($1) group by source`, [SOURCES])]);
     res.json({
       config: DASHBOARD, alerts: await alerts(), weeks, days, health, weights, runs, recent, gym, note: note[0] ?? null, syncs,
       gymPlan, gymLastDone: Object.fromEntries(lastByDay.map((r) => [r.name, r.last])), block, runningBlock, planChanges, liftingPlan, status, checkins, readiness: readiness ?? null,
       blockProgress: await blockProgress(runningBlock),
-      lifting: await liftingSummary(),
-      insights: await healthInsights(),
+      lifting, insights, memory, actions,
       reading: await latestReading(),
-      memory: await activeMemory(),
-      actions: await actionCentre(),
+      today: todaySummary({ insights, actions, memory, holds: lifting?.holds ?? [], syncs: lastOk }),
       ...(await goalData({ weights, health, runs })),
       findings: await openFindings(),
       experiments: { list: await listExperiments(), measures: Object.fromEntries(Object.entries(MEASURES).map(([k, m]) => [k, m.label])) },
@@ -140,10 +142,13 @@ app.get("/api/dashboard", async (_req, res, next) => {
 
 // Body composition, cross-source patterns and each goal's current value.
 async function goalData({ weights, health, runs }) {
-  const body = bodyComposition(weights);
+  const now = localDayEnd(localDate());
+  const memory = await activeMemory();
+  const body = bodyComposition(weights, now);
+  body.interpretation = bodyInterpretation(body);
+  body.ai = await cachedInterpretation(bodyEvidence(weights, memory, now)); // shown only while `current`
   const cross = await crossInsights(localDate());
   const gymDays = (await query(`select distinct date::text as d from gym_sessions where date > current_date - 28`)).map((r) => r.d);
-  const memory = await activeMemory();
   const goals = Object.fromEntries(memory.filter((m) => m.kind === "goal" && m.measure).map((m) => [m.id, goalValue(m.measure, { body, health, runs, gymDays, cross })]));
   return { body, cross, goals: { values: goals, measures: GOAL_MEASURES } };
 }

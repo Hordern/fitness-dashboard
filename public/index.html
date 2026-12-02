@@ -40,14 +40,22 @@
     <!-- One line (overall state, next sync, Sync now) that opens to each source's last update. -->
     <details class="card collapsible status-card" id="dataStatus"><summary class="card-head status-line"><span class="muted">Checking data…</span></summary></details>
 
-    <!-- The four numbers that matter most day to day, each against Daniel's own normal,
-         under the morning reading. Sleep, weight and body battery are in Trends. -->
+    <!-- Home (feedback v1.3): the four recovery numbers against Daniel's own normal,
+         today's intelligence, then decisions beside discovery and body composition
+         beside training. Each summary links to its full view further down. -->
     <section id="fitness">
       <h2>Fitness</h2>
-      <article class="card needs" id="needsYou" hidden></article>
-      <article class="card" id="goalsCard" hidden></article>
-      <article class="card reading" id="reading" hidden></article>
       <div class="cards cards-4" id="fitnessCards"></div>
+      <article class="card intel" id="intelCard"></article>
+      <div class="cards cards-2">
+        <article class="card needs" id="needsYou"></article>
+        <article class="card" id="discoverySummary"></article>
+      </div>
+      <div class="cards cards-2">
+        <article class="card" id="bodySummary"></article>
+        <article class="card" id="trainingSummary"></article>
+      </div>
+      <article class="card" id="goalsCard"></article>
     </section>
 
     <section id="training">
