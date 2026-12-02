@@ -40,14 +40,18 @@ async function clarifications() {
   let n = 0;
   for (const s of sessions.filter((x) => x.plan_session && !x.superseded_by)) {
     for (const e of s.exercises.filter((x) => x.next?.clarify && x.next.used_kg)) {
+      // The question is about the plan as it is now, not the load frozen with the workout.
+      const current = plan.sessions.find((ps) => ps.name === s.plan_session)?.parts.flatMap((p) => p.exercises).find((pe) => pe.name === e.exercise)?.load_kg;
+      // Only if the plan said this load at the time: a load raised since hasn't been tried yet (it's being watched instead).
+      if (current == null || current === e.next.used_kg || current !== e.prescribed.load_kg) continue;
       const key = `clarify:${s.plan_session}:${e.exercise}@${plan.updated_at}`;
       keys.push(key);
       n += !!(await propose({
         key, type: "clarification", priority: 1, source: "rules-engine", status: "awaiting", plan_version: plan.updated_at,
-        title: `${e.exercise}: keep ${e.prescribed.load_kg} kg, or change the plan to ${e.next.used_kg} kg?`,
+        title: `${e.exercise}: keep ${current} kg, or change the plan to ${e.next.used_kg} kg?`,
         detail: e.next.clarify,
         evidence: { session: s.plan_session, exercise: e.exercise, workout: s.date, done: e.done, prescribed: e.prescribed },
-        current_value: { load_kg: e.prescribed.load_kg }, proposed_value: { load_kg: e.next.used_kg },
+        current_value: { load_kg: current }, proposed_value: { load_kg: e.next.used_kg },
       }));
     }
   }

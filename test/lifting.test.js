@@ -157,3 +157,11 @@ test("weekly sets: secondary muscles are counted separately, at the stated fract
   assert.equal(wv.muscles.find((m) => m.muscle === "Triceps").done, 9); // direct count unchanged
   assert.equal(wv.muscles.find((m) => m.muscle === "Side delts").done_secondary, 0); // no pressing credit for side delts
 });
+
+test("a load raised after the workout isn't questioned as 'not attempted'", () => {
+  // Plan raised to 65 after today's 62.5 kg workout: today's sets at 62.5 aren't "under the plan".
+  const raised = { ...plan, sessions: plan.sessions.map((ps) => ps.name !== "Arms A" ? ps : { ...ps, parts: [{ ...ps.parts[0], exercises: ps.parts[0].exercises.map((e) => e.name === "Close-grip bench" ? { ...e, load_kg: 65 } : e) }] }) };
+  const live = analyseSession(today, raised, history).exercises.find((e) => e.exercise === "Close-grip bench");
+  const frozen = byName("Close-grip bench");
+  assert.notEqual(live.prescribed.load_kg, frozen.prescribed.load_kg); // the case recentLifting drops the question for
+});

@@ -295,7 +295,11 @@ export async function recentLifting(days = 14) {
     const live = w && analyseSession(w, plan, history);
     for (const e of s.exercises) {
       const now = live?.exercises.find((x) => x.exercise === e.exercise);
-      if (now) e.next = now.next;
+      if (now) {
+        e.next = now.next;
+        // A load raised since this workout hasn't been tried yet: no "not attempted" question.
+        if (now.prescribed.load_kg !== e.prescribed?.load_kg) delete e.next.clarify;
+      }
     }
   }
   return { plan, sessions, week_volume: weekVolume(plan, history, today) };
