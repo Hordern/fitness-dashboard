@@ -221,3 +221,20 @@ create table if not exists daily_readings (
 alter table training_blocks add column if not exists paused_at date;
 alter table training_blocks add column if not exists pause_reason text;
 alter table training_blocks add column if not exists pause_review date;
+
+-- Shared memory (src/memory/store.js): what every coach should keep in mind,
+-- e.g. goals, constraints, observations, preferences and decisions. Entries Daniel
+-- adds are confirmed; a coach's suggestion stays unconfirmed until he confirms
+-- it. Retired entries are kept for history. Free text: nothing here changes the plan.
+create table if not exists coach_memory (
+  id            serial primary key,
+  kind          text not null check (kind in ('goal', 'constraint', 'observation', 'preference', 'decision')),
+  text          text not null,
+  applies_to    text not null default 'all' check (applies_to in ('all', 'running', 'lifting', 'health')),
+  source        text not null,
+  confirmed_at  timestamptz,
+  review_on     date,
+  created_at    timestamptz not null default now(),
+  retired_at    timestamptz,
+  superseded_by int references coach_memory (id)
+);

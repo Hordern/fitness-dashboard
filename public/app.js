@@ -1067,6 +1067,52 @@ async function api(url, method = "GET", body) {
 }
 const coachApi = (path, method, body) => api(`/api/coach${path}`, method, body);
 
+// ---------- Shared memory ----------
+// Goals, constraints, observations, preferences and decisions every coach reads.
+// Daniel's entries are confirmed; a coach's suggestion shows "suggested" until
+// he confirms it. Retiring keeps the entry in the database for history.
+
+const MEMORY_KINDS = [["goal", "Goals"], ["constraint", "Constraints"], ["observation", "Observations"], ["preference", "Preferences"], ["decision", "Decisions"]];
+const MEMORY_AREAS = ["all", "running", "lifting", "health"];
+
+function renderMemory(memory = []) {
+  const pending = memory.filter((m) => !m.confirmed_at).length;
+  $("memoryWhen").innerHTML = `${memory.length ? `${memory.length} ${memory.length === 1 ? "entry" : "entries"}` : "nothing yet"}${pending ? ` · ${pending} to confirm` : ""} <span class="chev">›</span>`;
+  const row = (m) => `
+    <div class="memory-row${m.confirmed_at ? "" : " suggested"}">
+      <div>${esc(m.text)}</div>
+      <div class="caption">${esc([m.applies_to === "all" ? "" : m.applies_to, m.confirmed_at ? "" : `suggested by ${m.source}`, m.review_on ? `review ${fmtShort(m.review_on)}` : ""].filter(Boolean).join(" · "))}</div>
+      <div class="memory-actions">
+        ${m.confirmed_at ? "" : `<button class="btn small" data-memory="confirm" data-id="${m.id}">Confirm</button>`}
+        <button class="btn small ghost" data-memory="retire" data-id="${m.id}">${m.confirmed_at ? "Retire" : "Drop"}</button>
+      </div>
+    </div>`;
+  $("memoryBody").innerHTML = `
+    <p class="caption">Every coach reads this: the nightly note, the gym review, the Ask chats, the planning chat and the claude.ai connector. It informs their advice; it never changes the plan.</p>
+    ${MEMORY_KINDS.map(([kind, title]) => { const rows = memory.filter((m) => m.kind === kind); return rows.length ? `<h4 class="memory-kind">${title}</h4>${rows.map(row).join("")}` : ""; }).join("")}
+    <details class="pause-form"><summary class="muted">Add something…</summary>
+      <form id="memoryForm">
+        <label>Kind <select name="kind">${MEMORY_KINDS.map(([k, t]) => `<option value="${k}">${t.slice(0, -1)}</option>`).join("")}</select></label>
+        <label>For <select name="applies_to">${MEMORY_AREAS.map((a) => `<option>${a}</option>`).join("")}</select></label>
+        <label>What <input name="text" required maxlength="500" placeholder="e.g. Knee flares the day after heavy leg press"></label>
+        <label>Review on <input name="review_on" type="date"></label>
+        <button class="btn" type="submit">Add</button>
+      </form></details>`;
+  $("memoryForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    await coachApi("/memory", "POST", { ...f, review_on: f.review_on || null });
+    location.reload();
+  };
+  $("memoryBody").onclick = async (e) => {
+    const b = e.target.closest("[data-memory]");
+    if (!b) return;
+    b.disabled = true;
+    await coachApi(`/memory/${b.dataset.id}/${b.dataset.memory}`, "POST");
+    location.reload();
+  };
+}
+
 // ---------- Planning chat ----------
 
 let chatId = null;
@@ -1269,6 +1315,7 @@ async function main() {
   renderReading(data.reading);
   renderHealth(data);
   renderNote(data.note, data.planChanges ?? []);
+  renderMemory(data.memory);
   renderWeek(data);
   renderPlan(data);
   renderPlanChanges(data.planChanges ?? []);

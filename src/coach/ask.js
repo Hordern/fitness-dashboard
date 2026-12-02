@@ -4,7 +4,9 @@
 // the full detail (every run's laps/zones/metrics, every set of every session,
 // health history, SQL). Daniel can attach screenshots. Nothing here changes the
 // plan; plan changes go through the planning chat, the rules engine or the
-// connector. Chats are stored in coach_chats with topic = the persona.
+// connector. Chats are stored in coach_chats with topic = the persona. The one
+// write is `remember`: a suggestion for the shared memory, which Daniel confirms
+// on the dashboard.
 
 import Anthropic from "@anthropic-ai/sdk";
 import { getSetting, query } from "../db.js";
@@ -13,6 +15,7 @@ import { blockStatus } from "../plan/status.js";
 import { runsBetween, runOn, series } from "./run-analysis.js";
 import { liftSessionsBetween } from "../lifting/session-detail.js";
 import { MAX_ROWS, SQL_TABLES, readOnlySql } from "../readonly-sql.js";
+import { AREAS, KINDS, activeMemory, addMemory, memoryPrompt } from "../memory/store.js";
 
 const MODEL = process.env.CLAUDE_MODEL ?? "claude-opus-5-5";
 const TZ = process.env.TZ ?? "Australia/Melbourne";
@@ -57,9 +60,14 @@ const TOOLS = [
     input_schema: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } }, required: ["from", "to"] } },
   { name: "sql", description: `One read-only PostgreSQL SELECT for anything else (longer history, trends, aggregates). Tables: ${SQL_TABLES}. Capped at ${MAX_ROWS} rows, 5 s.`,
     input_schema: { type: "object", properties: { sql: { type: "string" } }, required: ["sql"] } },
+  { name: "remember", description: "Suggest an entry for the shared memory every coach reads: something lasting Daniel told you (a goal, constraint, preference or decision) or a pattern you found. Saved unconfirmed; Daniel confirms it on the dashboard. Don't repeat what's already in the shared memory, and tell him you've suggested it.",
+    input_schema: { type: "object", properties: {
+      kind: { type: "string", enum: KINDS }, applies_to: { type: "string", enum: AREAS },
+      text: { type: "string", description: "One sentence, in Daniel's terms" },
+    }, required: ["kind", "applies_to", "text"] } },
 ];
 
-async function runTool(name, input) {
+async function runTool(name, input, topic) {
   if (name === "runs") return runsBetween(input.from, input.to);
   if (name === "run_series") {
     const run = await runOn(input.date);
@@ -68,6 +76,7 @@ async function runTool(name, input) {
   }
   if (name === "lift_sessions") return liftSessionsBetween(input.from, input.to);
   if (name === "sql") return readOnlySql(input.sql);
+  if (name === "remember") return addMemory(input, { source: `${PERSONAS[topic]?.label ?? topic} (Ask)` });
   throw new Error(`Unknown tool ${name}`);
 }
 
@@ -104,11 +113,12 @@ async function snapshot(topic) {
 }
 
 async function systemPrompt(topic) {
-  const [rules, profile] = await Promise.all([getSetting("coach_instructions"), getSetting("athlete_profile")]);
+  const [rules, profile, memory] = await Promise.all([getSetting("coach_instructions"), getSetting("athlete_profile"), activeMemory(topic)]);
   const p = PERSONAS[topic];
   return [
     { type: "text", text: `# Daniel's coach rules\n\n${rules ?? ""}` },
     { type: "text", text: `# Athlete profile\n\n${profile ?? ""}`, cache_control: { type: "ephemeral" } },
+    { type: "text", text: memoryPrompt(memory) },
     { type: "text", text:
       `${p.brief}\n\nYou're chatting with Daniel on his fitness dashboard. The first message has a snapshot of his data; use the tools ` +
       `for full detail before commenting on a specific run or session, and quote the numbers you rely on. If he attaches screenshots, read ` +
@@ -138,7 +148,7 @@ async function runTurn(chat) {
     const results = [];
     for (const call of calls) {
       try {
-        results.push({ type: "tool_result", tool_use_id: call.id, content: JSON.stringify(await runTool(call.name, call.input)) });
+        results.push({ type: "tool_result", tool_use_id: call.id, content: JSON.stringify(await runTool(call.name, call.input, chat.topic)) });
       } catch (err) {
         results.push({ type: "tool_result", tool_use_id: call.id, is_error: true, content: err.message });
       }

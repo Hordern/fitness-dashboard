@@ -16,6 +16,7 @@ import { getLiftingPlan, liftingBlock, recentLifting } from "./lifting/analysis.
 import { LIFT_FIELDS, updateLiftingExercise } from "./plan/store.js";
 
 import { MAX_ROWS, SQL_TABLES, readOnlySql } from "./readonly-sql.js";
+import { AREAS, KINDS, activeMemory, addMemory } from "./memory/store.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("YYYY-MM-DD");
 const range = { from: date.describe("Start date, YYYY-MM-DD (inclusive)"), to: date.describe("End date, YYYY-MM-DD (inclusive)") };
@@ -41,8 +42,8 @@ function buildServer({ canWrite }) {
   const server = new McpServer({ name: "daniel-fitness-dashboard", version: "1.1.0" });
 
   server.registerTool("athlete_context", {
-    description: "Daniel's athlete profile and his running coach's rules (progression rules, HR guides, how to review runs). Read this first so answers use the same coaching standards as the dashboard's daily note.",
-  }, async () => json({ athlete_profile: await getSetting("athlete_profile"), coaching_rules: await getSetting("coach_instructions") }));
+    description: "Daniel's athlete profile, his running coach's rules (progression rules, HR guides, how to review runs) and the shared memory every coach keeps in mind (goals, constraints, observations, preferences, decisions; confirmed_at null = a coach's suggestion he hasn't confirmed). Read this first so answers use the same coaching standards as the dashboard's daily note.",
+  }, async () => json({ athlete_profile: await getSetting("athlete_profile"), coaching_rules: await getSetting("coach_instructions"), shared_memory: await activeMemory() }));
 
   server.registerTool("block_review", {
     description: "How the training block is going: planned runs done, km vs plan, runs under the 148 bpm easy HR guide, gym sessions/week, average readiness/HRV/resting HR/sleep score, and weight change. With no dates: last 4 weeks, the 4 weeks before, and since the plan started. With from/to: that window only.",
@@ -202,6 +203,11 @@ function registerWriteTools(server) {
       author: meta.author,
     },
   }, async ({ date: d, author, ...values }) => attempt(() => saveCheckin(d, values, author)));
+
+  server.registerTool("remember", {
+    description: "Suggest an entry for the shared memory every coach reads: something lasting Daniel said (a goal, constraint, preference or decision) or a pattern you found. Saved unconfirmed; he confirms it on the dashboard. Check athlete_context first so you don't repeat an entry.",
+    inputSchema: { kind: z.enum(KINDS), applies_to: z.enum(AREAS), text: z.string().describe("One sentence, in Daniel's terms"), author: meta.author },
+  }, async ({ author, ...entry }) => attempt(() => addMemory(entry, { source: author })));
 
   server.registerTool("update_lifting_exercise", {
     description: `Change one exercise's prescription in the lifting plan, e.g. a new load after a progression or a different rep range. Editable: ${LIFT_FIELDS.join(", ")}. Session and exercise names as in lifting_plan.`,

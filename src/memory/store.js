@@ -1,0 +1,89 @@
+// Shared memory: what every coach should keep in mind about Daniel. That covers
+// goals, constraints and observations (the knee, his schedule), preferences (how
+// he likes advice) and decisions (with the reason). The nightly coach, the gym
+// review, the Ask chats and the claude.ai connector all read it.
+//
+// Entries Daniel adds are confirmed. Entries a coach suggests are stored
+// unconfirmed and shown as such until he confirms them. Nothing is deleted:
+// retired and replaced entries stay for history.
+//
+// It's free text, so nothing here changes the plan. Plan changes stay with the
+// rules engine and src/plan/store.js (a running pause is the structured constraint).
+
+import { query } from "../db.js";
+
+export const KINDS = ["goal", "constraint", "observation", "preference", "decision"];
+export const AREAS = ["all", "running", "lifting", "health"];
+const MAX_TEXT = 500;
+
+const COLUMNS = `id, kind, text, applies_to, source, confirmed_at, review_on::text, created_at`;
+
+// Active entries for an area (its own plus "all"), or every active entry.
+export async function activeMemory(area) {
+  return query(
+    `select ${COLUMNS} from coach_memory
+     where retired_at is null and ($1::text is null or applies_to in ('all', $1))
+     order by array_position($2::text[], kind), created_at`,
+    [area ?? null, KINDS],
+  );
+}
+
+// The memory as a prompt section. Unconfirmed entries are marked so a coach
+// doesn't treat a suggestion as something Daniel said.
+export function memoryPrompt(rows) {
+  if (!rows.length) return "# Shared memory\n\n(Nothing recorded yet.)";
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: process.env.TZ ?? "Australia/Melbourne" });
+  const lines = rows.map((m) => {
+    const notes = [
+      !m.confirmed_at && "suggested by a coach, not confirmed by Daniel",
+      m.review_on && (m.review_on <= today ? `review was due ${m.review_on}` : `review ${m.review_on}`),
+    ].filter(Boolean);
+    return `- ${m.kind} (${m.applies_to}): ${m.text}${notes.length ? ` [${notes.join("; ")}]` : ""}`;
+  });
+  return "# Shared memory\n\nWhat Daniel wants every coach to keep in mind. Respect his preferences, constraints and decisions; " +
+    "don't contradict a decision without saying why it might need revisiting.\n\n" + lines.join("\n");
+}
+
+function clean({ kind, text, applies_to = "all", review_on = null }) {
+  if (!KINDS.includes(kind)) throw new Error(`Kind must be one of ${KINDS.join(", ")}`);
+  if (!AREAS.includes(applies_to)) throw new Error(`Area must be one of ${AREAS.join(", ")}`);
+  const t = String(text ?? "").trim();
+  if (!t) throw new Error("Text is required");
+  if (t.length > MAX_TEXT) throw new Error(`Keep it under ${MAX_TEXT} characters`);
+  if (review_on && !/^\d{4}-\d{2}-\d{2}$/.test(review_on)) throw new Error("Review date must be YYYY-MM-DD");
+  return { kind, text: t, applies_to, review_on: review_on || null };
+}
+
+// Adds an entry. If an identical active entry exists, returns it instead.
+// `replaces` retires an older entry and points it at the new one.
+export async function addMemory(entry, { source, confirmed = false, replaces = null }) {
+  const e = clean(entry);
+  const [same] = await query(`select ${COLUMNS} from coach_memory where retired_at is null and lower(text) = lower($1)`, [e.text]);
+  if (same) return same;
+  const [row] = await query(
+    `insert into coach_memory (kind, text, applies_to, review_on, source, confirmed_at)
+     values ($1, $2, $3, $4, $5, case when $6 then now() end) returning ${COLUMNS}`,
+    [e.kind, e.text, e.applies_to, e.review_on, source, confirmed],
+  );
+  if (replaces) await query(`update coach_memory set retired_at = now(), superseded_by = $2 where id = $1 and retired_at is null`, [replaces, row.id]);
+  return row;
+}
+
+export async function confirmMemory(id) {
+  const [row] = await query(`update coach_memory set confirmed_at = coalesce(confirmed_at, now()) where id = $1 and retired_at is null returning ${COLUMNS}`, [id]);
+  if (!row) throw new Error("No such active entry");
+  return row;
+}
+
+export async function retireMemory(id) {
+  const [row] = await query(`update coach_memory set retired_at = now() where id = $1 and retired_at is null returning id`, [id]);
+  if (!row) throw new Error("No such active entry");
+  return { retired: id };
+}
+
+// What a coach may suggest in its structured output (stored unconfirmed).
+export async function saveSuggestions(suggestions = [], source) {
+  const saved = [];
+  for (const s of suggestions.slice(0, 3)) saved.push((await addMemory(s, { source })).id);
+  return saved;
+}

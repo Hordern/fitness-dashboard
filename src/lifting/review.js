@@ -10,6 +10,7 @@ import * as z from "zod";
 import { getSetting, query } from "../db.js";
 import { getLiftingPlan, joinParts, weekVolume, workoutState } from "./analysis.js";
 import { liftSessionDetail } from "./session-detail.js";
+import { activeMemory, memoryPrompt } from "../memory/store.js";
 
 const MODEL = process.env.CLAUDE_MODEL ?? "claude-opus-5-5";
 
@@ -59,7 +60,7 @@ async function contextFor(w, plan) {
 }
 
 export async function composeLiftReview(w, plan) {
-  const profile = await getSetting("athlete_profile");
+  const [profile, memory] = await Promise.all([getSetting("athlete_profile"), activeMemory("lifting")]);
   const response = await new Anthropic().messages.parse({
     model: MODEL,
     max_tokens: 4000,
@@ -67,6 +68,7 @@ export async function composeLiftReview(w, plan) {
     system: [
       { type: "text", text: SYSTEM },
       { type: "text", text: `# Athlete profile\n\n${profile ?? "(not imported)"}`, cache_control: { type: "ephemeral" } },
+      { type: "text", text: memoryPrompt(memory) },
     ],
     messages: [{ role: "user", content: "```json\n" + JSON.stringify(await contextFor(w, plan)) + "\n```" }],
   });

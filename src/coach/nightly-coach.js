@@ -13,6 +13,7 @@ import { getSetting, query } from "../db.js";
 import { activeBlock, recentChanges, updatePlanDay } from "../plan/store.js";
 import { blockStatus } from "../plan/status.js";
 import { runsBetween } from "./run-analysis.js";
+import { AREAS, KINDS, activeMemory, memoryPrompt, saveSuggestions } from "../memory/store.js";
 
 const MODEL = process.env.CLAUDE_MODEL ?? "claude-opus-5-5";
 const AUTHOR = "nightly-coach";
@@ -24,6 +25,10 @@ const Output = z.object({
     status: z.enum(["done", "flag", "missed"]).describe("done = as planned; flag = happened but needs attention (over distance, HR well over guide…); missed = didn't happen"),
     comment: z.string().describe("A coach's review of the run from its full analysis, 4–7 sentences: minutes vs plan; HR vs the easy guide excluding the finishing hill, and time over it; pacing and HR lap by lap; decoupling; whether the planned strides or session were done (surges); form (cadence, ground contact, stride) vs recent runs; Daniel's RPE and feel vs the data; conditions and what he'd lifted that day; one concrete cue for the next run. If the day has no run, say what was missed."),
   })),
+  remember: z.array(z.object({
+    kind: z.enum(KINDS), applies_to: z.enum(AREAS),
+    text: z.string().describe("One sentence, in Daniel's terms"),
+  })).describe("Usually empty. Only something lasting that isn't already in the shared memory: a pattern that keeps showing up in the data, or something Daniel said in a check-in. It's saved as a suggestion for him to confirm."),
 });
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: process.env.TZ ?? "Australia/Melbourne" });
@@ -60,7 +65,7 @@ async function context(day) {
 }
 
 export async function runNightlyCoach() {
-  const [instructions, profile] = await Promise.all([getSetting("coach_instructions"), getSetting("athlete_profile")]);
+  const [instructions, profile, memory] = await Promise.all([getSetting("coach_instructions"), getSetting("athlete_profile"), activeMemory("running")]);
   if (!instructions) throw new Error("Coach instructions missing — run `npm run import-plan` first");
 
   const day = today();
@@ -74,6 +79,7 @@ export async function runNightlyCoach() {
       { type: "text", text: instructions },
       { type: "text", text: `# Athlete profile\n\n${profile ?? "(not imported)"}`, cache_control: { type: "ephemeral" } },
       { type: "text", text: "The running plan now lives in the dashboard database, not CURRENT_PLAN.md. You review runs through your structured output; the rules engine (docs/coach-rules.md) sets volumes and applies recovery actions; Daniel and other agents can also edit the plan, and recent_plan_changes shows what they changed and why. Respect the active block's rules. If block_status says a new plan is due (stalled or ended), say so in the note and tell Daniel to press 'Plan next block' on the dashboard; don't redesign the block yourself." },
+      { type: "text", text: memoryPrompt(memory) },
     ],
     messages: [{
       role: "user",
@@ -109,7 +115,10 @@ export async function runNightlyCoach() {
     reviewed++;
   }
 
+  const suggested = await saveSuggestions(out.remember, AUTHOR);
+
   return `note ${out.note.length} chars, ${reviewed} run reviews` +
+    (suggested.length ? `, ${suggested.length} memory suggestions` : "") +
     (skipped.length ? `, skipped: ${skipped.join("; ")}` : "") +
     `; ${response.usage.input_tokens} in / ${response.usage.output_tokens} out`;
 }

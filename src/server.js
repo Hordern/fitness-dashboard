@@ -19,6 +19,7 @@ import { latestReading } from "./health/reading.js";
 import { liftingWorkbook } from "./lifting/workbook.js";
 import { mountAuth, requireAuth } from "./auth.js";
 import { ask, closeChat, latestChat } from "./coach/ask.js";
+import { activeMemory, addMemory, confirmMemory, retireMemory } from "./memory/store.js";
 
 const app = express();
 app.set("trust proxy", 1); // Railway's proxy: req.ip is the visitor (for the PIN lockout)
@@ -126,6 +127,7 @@ app.get("/api/dashboard", async (_req, res, next) => {
       lifting: await liftingSummary(),
       insights: await healthInsights(),
       reading: await latestReading(),
+      memory: await activeMemory(),
     });
   } catch (err) {
     next(err);
@@ -215,6 +217,13 @@ app.post("/api/coach/running/pause", handle((req) => {
   return pauseRunning({ from, reason: String(reason ?? "").trim().slice(0, 300), review: review || null }, { author: "Daniel (dashboard)", reason: "Paused running" });
 }));
 app.post("/api/coach/running/resume", handle(() => resumeRunning({ author: "Daniel (dashboard)", reason: "Resumed running" })));
+// Shared memory: Daniel's own entries are confirmed; coaches' suggestions wait for his confirm.
+app.post("/api/coach/memory", handle((req) => {
+  const { kind, text, applies_to, review_on } = req.body ?? {};
+  return addMemory({ kind, text, applies_to, review_on }, { source: "Daniel (dashboard)", confirmed: true });
+}));
+app.post("/api/coach/memory/:id/confirm", handle((req) => confirmMemory(Number(req.params.id))));
+app.post("/api/coach/memory/:id/retire", handle((req) => retireMemory(Number(req.params.id))));
 app.post("/api/coach/checkin", handle((req) => {
   const { date = localDate(), pain_during, pain_next_morning, rpe, note } = req.body ?? {};
   const num = (v) => (v === "" || v == null ? undefined : Number(v));

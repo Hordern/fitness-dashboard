@@ -14,6 +14,7 @@ import { blockSummary } from "../block.js";
 import { blockRules, generateBlock } from "./blocks.js";
 import { reviewBlock, TYPE_LABEL } from "./review.js";
 import { BLOCK_TYPES, CONFIG } from "./config.js";
+import { activeMemory, memoryPrompt } from "../memory/store.js";
 
 const BLOCK_OPTIONS = CONFIG.block_options;
 
@@ -102,10 +103,11 @@ const trimReview = (r) => r && {
 };
 
 async function systemPrompt() {
-  const [rules, profile] = await Promise.all([getSetting("coach_instructions"), getSetting("athlete_profile")]);
+  const [rules, profile, memory] = await Promise.all([getSetting("coach_instructions"), getSetting("athlete_profile"), activeMemory("running")]);
   return [
     { type: "text", text: rules ?? "" },
     { type: "text", text: `# Athlete profile\n\n${profile ?? ""}`, cache_control: { type: "ephemeral" } },
+    { type: "text", text: memoryPrompt(memory) },
     { type: "text", text:
       "You are planning Daniel's next training block with him in a chat on his dashboard. His coach rules spec decides the " +
       "next block: the `review` in the data is the rules engine's end-of-block review (progress, recovery, decision, the " +
