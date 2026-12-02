@@ -278,3 +278,26 @@ create index if not exists coach_actions_open_idx on coach_actions (status) wher
 alter table coach_memory add column if not exists target text;
 alter table coach_memory add column if not exists baseline text;
 alter table coach_memory add column if not exists success_criteria text;
+
+-- Every Claude call (src/ai/runs.js): which workflow, what triggered it, the
+-- model, tokens, estimated cost, time taken and whether it worked. event_key
+-- makes a scheduled call happen once per event; skipped calls (budget reached,
+-- already done) are recorded too, with the reason. Prompts aren't stored.
+create table if not exists ai_runs (
+  id                 serial primary key,
+  at                 timestamptz not null default now(),
+  workflow           text not null,
+  trigger            text not null,
+  event_key          text,
+  model              text,
+  input_tokens       int,
+  output_tokens      int,
+  cache_read_tokens  int,
+  cache_write_tokens int,
+  cost_usd           numeric(10, 5),
+  ms                 int,
+  status             text not null check (status in ('ok', 'error', 'skipped')),
+  note               text
+);
+create index if not exists ai_runs_at_idx on ai_runs (at desc);
+create unique index if not exists ai_runs_event_ok_idx on ai_runs (event_key) where status = 'ok' and event_key is not null;

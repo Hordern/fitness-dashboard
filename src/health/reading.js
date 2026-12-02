@@ -4,6 +4,7 @@
 // Written once a day, on the first sync after Garmin's wake-up readiness lands.
 
 import Anthropic from "@anthropic-ai/sdk";
+import { runAi } from "../ai/runs.js";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import * as z from "zod";
 import { query } from "../db.js";
@@ -25,7 +26,7 @@ export async function composeReading(today) {
   const [plan] = await query(`select run_type, planned_min, gym, notes from plan_days where date = $1`, [today]);
   const [checkin] = await query(`select date::text, pain_during, pain_next_morning, rpe, note from checkins where date >= $1::date - 3 order by date desc limit 1`, [today]);
   const [block] = await query(`select name, rules from training_blocks where active limit 1`);
-  const response = await new Anthropic().messages.parse({
+  const response = await runAi("morning-reading", { event_key: `reading:${today}`, discretionary: true }, () => new Anthropic().messages.parse({
     model: MODEL,
     max_tokens: 2000,
     output_config: { effort: "low", format: zodOutputFormat(Output) },
@@ -39,7 +40,7 @@ export async function composeReading(today) {
       role: "user",
       content: `Today is ${today}.\n\n\`\`\`json\n${JSON.stringify({ insights, todays_plan: plan ?? null, active_block: block ?? null, latest_checkin: checkin ?? null })}\n\`\`\``,
     }],
-  });
+  }));
   if (response.stop_reason === "refusal") throw new Error("Claude declined to write the reading");
   const out = response.parsed_output;
   if (!out) throw new Error(`No reading returned (stop_reason ${response.stop_reason})`);

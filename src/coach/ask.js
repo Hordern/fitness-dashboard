@@ -1,5 +1,5 @@
 // "Ask" chats on the dashboard: Daniel talks to his running coach, his lifting
-// coach or a GP-style health adviser about anything in his data. Each persona
+// coach or Health Insights (not medical advice) about anything in his data. Each persona
 // starts with a snapshot of the last couple of weeks and has read-only tools for
 // the full detail (every run's laps/zones/metrics, every set of every session,
 // health history, SQL). Daniel can attach screenshots. Nothing here changes the
@@ -9,6 +9,7 @@
 // on the dashboard.
 
 import Anthropic from "@anthropic-ai/sdk";
+import { runAi } from "../ai/runs.js";
 import { getSetting, query } from "../db.js";
 import { activeBlock } from "../plan/store.js";
 import { blockStatus } from "../plan/status.js";
@@ -41,13 +42,13 @@ export const PERSONAS = {
       "You don't change the program in this chat: say what you'd change and that it's done through the plan editor/connector.",
   },
   health: {
-    label: "Dr (health)",
+    label: "Health Insights",
     brief:
-      "You are a GP-style health adviser looking at Daniel's overall health: recovery (resting HR, HRV, sleep, body battery, readiness), " +
+      "You give Daniel health insights from his own data: recovery (resting HR, HRV, sleep, body battery, readiness), " +
       "weight and body composition trends, training load and the balance between running and lifting, and any pain or symptoms he reports. " +
       "Explain what the numbers mean and what's normal, be honest about what wearable data can and can't tell you, and say plainly when " +
       "something should be checked by his own GP or physio, or urgently (e.g. chest pain, fainting, unusual breathlessness). " +
-      "You are not his doctor and can't diagnose; don't present yourself as one.",
+      "You are not a doctor and can't diagnose or replace qualified care; never present yourself as one.",
   },
 };
 
@@ -136,10 +137,10 @@ async function runTurn(chat) {
   const client = new Anthropic();
   const system = await systemPrompt(chat.topic);
   for (let i = 0; i < 8; i++) {
-    const response = await client.messages.create({
+    const response = await runAi(`ask-${chat.topic}`, { trigger: "user" }, () => client.messages.create({
       model: MODEL, max_tokens: 16000, output_config: { effort: "medium" },
       system, tools: TOOLS, messages: chat.messages,
-    });
+    }));
     if (response.stop_reason === "refusal") throw new Error("The coach declined to answer that.");
     // Appended exactly as returned, so thinking blocks replay unchanged next turn.
     chat.messages.push({ role: "assistant", content: response.content });

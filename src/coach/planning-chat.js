@@ -6,6 +6,7 @@
 // plan until lockIn().
 
 import Anthropic from "@anthropic-ai/sdk";
+import { runAi } from "../ai/runs.js";
 import * as z from "zod";
 import { getSetting, query } from "../db.js";
 import { activeBlock, startBlock } from "../plan/store.js";
@@ -178,10 +179,10 @@ async function runTurn(chat) {
   const client = new Anthropic();
   const system = await systemPrompt();
   for (let i = 0; i < 4; i++) {
-    const response = await client.messages.create({
+    const response = await runAi("planning-chat", { trigger: "user" }, () => client.messages.create({
       model: MODEL, max_tokens: 16000, output_config: { effort: "medium" },
       system, tools: [PREPARE_TOOL], messages: chat.messages,
-    });
+    }));
     if (response.stop_reason === "refusal") throw new Error("The coach declined to answer that.");
     // Appended exactly as returned, so thinking blocks replay unchanged next turn.
     chat.messages.push({ role: "assistant", content: response.content });

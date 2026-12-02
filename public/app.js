@@ -1362,7 +1362,7 @@ function setupPlanner() {
   $("chatInput").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chatForm").requestSubmit(); } };
 }
 
-// ---------- Ask: running coach, lifting coach, Dr ----------
+// ---------- Ask: running coach, lifting coach, Health Insights ----------
 // One open chat per persona, kept on the server. Screenshots are shrunk in the
 // browser (max 1600 px JPEG) before sending.
 

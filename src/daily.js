@@ -14,12 +14,13 @@ import { checkLifting } from "./lifting/coach.js";
 import { reviewLifting } from "./lifting/review.js";
 import { writeReading } from "./health/reading.js";
 import { detectActions } from "./actions/detect.js";
+import { skippable } from "./ai/runs.js";
 
 await syncData();
 
 // The morning reading of the Fitness numbers, once today's readiness has synced.
 const today = localDate();
-await recordSync("reading", () => writeReading(today));
+await recordSync("reading", () => skippable(() => writeReading(today)));
 
 // Coach runs once a day: on the 7pm sync, or the 10pm one if 7pm failed.
 const [{ done }] = await query(
@@ -44,8 +45,8 @@ if (localHour() >= COACH_HOUR_LOCAL && !done) {
     return `${review.progress} / ${review.recovery} → ${review.decision}; recommends ${review.recommended_block.type}`;
   });
   await recordSync("lifting", () => checkLifting());
-  await recordSync("lift-review", () => reviewLifting());
-  await recordSync("coach", () => runNightlyCoach());
+  await recordSync("lift-review", () => skippable(() => reviewLifting()));
+  await recordSync("coach", () => skippable(() => runNightlyCoach()));
 }
 
 // The action centre's findings (deterministic, idempotent): after every sync.

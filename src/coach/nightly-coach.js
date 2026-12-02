@@ -7,6 +7,7 @@
 // Run reviews go through src/plan/store.js, logged as "nightly-coach".
 
 import Anthropic from "@anthropic-ai/sdk";
+import { runAi } from "../ai/runs.js";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import * as z from "zod";
 import { getSetting, query } from "../db.js";
@@ -70,7 +71,7 @@ export async function runNightlyCoach() {
 
   const day = today();
   const data = await context(day);
-  const response = await new Anthropic().messages.parse({
+  const response = await runAi("nightly-coach", { event_key: `nightly:${day}`, discretionary: true }, () => new Anthropic().messages.parse({
     model: MODEL,
     max_tokens: 16000,
     output_config: { effort: "medium", format: zodOutputFormat(Output) },
@@ -93,7 +94,7 @@ export async function runNightlyCoach() {
         `Anything that needs Daniel's decision goes in the note as a question, not as a plan change.\n\n` +
         "```json\n" + JSON.stringify(data) + "\n```",
     }],
-  });
+  }));
 
   if (response.stop_reason === "refusal") throw new Error(`Claude declined: ${response.stop_details?.category ?? "unknown"}`);
   const out = response.parsed_output;

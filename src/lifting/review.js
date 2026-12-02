@@ -5,6 +5,7 @@
 // line. Saved on every part of the workout (gym_sessions.coach_comment).
 
 import Anthropic from "@anthropic-ai/sdk";
+import { runAi } from "../ai/runs.js";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import * as z from "zod";
 import { getSetting, query } from "../db.js";
@@ -61,7 +62,8 @@ async function contextFor(w, plan) {
 
 export async function composeLiftReview(w, plan) {
   const [profile, memory] = await Promise.all([getSetting("athlete_profile"), activeMemory("lifting")]);
-  const response = await new Anthropic().messages.parse({
+  const context = await contextFor(w, plan);
+  const response = await runAi("gym-review", { event_key: `gym-review:${w.parts.map((p) => p.id).join("+")}`, discretionary: true }, () => new Anthropic().messages.parse({
     model: MODEL,
     max_tokens: 4000,
     output_config: { effort: "medium", format: zodOutputFormat(Output) },
@@ -70,8 +72,8 @@ export async function composeLiftReview(w, plan) {
       { type: "text", text: `# Athlete profile\n\n${profile ?? "(not imported)"}`, cache_control: { type: "ephemeral" } },
       { type: "text", text: memoryPrompt(memory) },
     ],
-    messages: [{ role: "user", content: "```json\n" + JSON.stringify(await contextFor(w, plan)) + "\n```" }],
-  });
+    messages: [{ role: "user", content: "```json\n" + JSON.stringify(context) + "\n```" }],
+  }));
   if (response.stop_reason === "refusal") throw new Error(`Claude declined: ${response.stop_details?.category ?? "unknown"}`);
   const out = response.parsed_output;
   if (!out) throw new Error(`No structured output (stop_reason ${response.stop_reason})`);

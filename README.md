@@ -94,7 +94,7 @@ Railway project (one Docker image, two services)
 | `src/coach/run-analysis.js` | Full analysis of one run from Garmin's detail data (see below) |
 | `src/coach/nightly-coach.js` | 7pm Claude call: the daily note and a review of each run and gym session |
 | `src/coach/planning-chat.js` | Plan the next block with the coach; the engine generates it, Daniel locks it in |
-| `src/coach/ask.js` | Ask chats: running coach, lifting coach, Dr (health) |
+| `src/coach/ask.js` | Ask chats: running coach, lifting coach, Health Insights (not medical advice) |
 | `src/coach/checkins.js` | Daily pain and RPE check-in (Garmin doesn't record these) |
 | `src/lifting/analysis.js` | Matches each JEFIT session to the plan and works out next targets |
 | `src/lifting/coach.js` | 7pm double progression: raises a load when every set hit the top of its range |
