@@ -6,7 +6,6 @@ import { SIGN_IN_FLAG } from "./sources/garmin.js";
 import { blockReview } from "./block.js";
 import { mountMcp } from "./mcp.js";
 import { activeBlock, pauseRunning, recentChanges, resumeRunning } from "./plan/store.js";
-import { blockStatus } from "./plan/status.js";
 import { latestOpenChat, lockIn, sendMessage, startChat } from "./coach/planning-chat.js";
 import { recentCheckins, saveCheckin } from "./coach/checkins.js";
 import { isSyncing, requestSync } from "./sync.js";
@@ -20,6 +19,7 @@ import { liftingWorkbook } from "./lifting/workbook.js";
 import { mountAuth, requireAuth } from "./auth.js";
 import { ask, closeChat, latestChat } from "./coach/ask.js";
 import { activeMemory, addMemory, confirmMemory, retireMemory } from "./memory/store.js";
+import { actionCentre, closeForMemory, decide } from "./actions/store.js";
 
 const app = express();
 app.set("trust proxy", 1); // Railway's proxy: req.ip is the visitor (for the PIN lockout)
@@ -48,15 +48,7 @@ async function alerts() {
   ]);
   const list = [];
 
-  // The active block has ended or stalled: time to plan the next one with the coach.
-  const block = await activeBlock();
-  const status = await blockStatus(block, new Date().toLocaleDateString("en-CA", { timeZone: process.env.TZ ?? "Australia/Melbourne" }));
-  if (status?.new_plan_due) {
-    list.push({ title: "Time to plan the next block", detail: status.reason, action: { id: "planNextBlock", text: "Plan next block with the coach" } });
-  }
-  if (status?.review_due) {
-    list.push({ title: "Time to review the running pause", detail: status.reason, action: { id: "planNextBlock", text: "Talk it through with the coach" } });
-  }
+  // Planning (block ended/stalled, pause review due) is in the action centre (src/actions/).
 
   // Withings: the developer-app variables come first, then the one-click OAuth connect.
   if (!process.env.WITHINGS_CLIENT_ID) {
@@ -128,6 +120,7 @@ app.get("/api/dashboard", async (_req, res, next) => {
       insights: await healthInsights(),
       reading: await latestReading(),
       memory: await activeMemory(),
+      actions: await actionCentre(),
     });
   } catch (err) {
     next(err);
@@ -222,8 +215,20 @@ app.post("/api/coach/memory", handle((req) => {
   const { kind, text, applies_to, review_on } = req.body ?? {};
   return addMemory({ kind, text, applies_to, review_on }, { source: "Daniel (dashboard)", confirmed: true });
 }));
-app.post("/api/coach/memory/:id/confirm", handle((req) => confirmMemory(Number(req.params.id))));
-app.post("/api/coach/memory/:id/retire", handle((req) => retireMemory(Number(req.params.id))));
+app.post("/api/coach/memory/:id/confirm", handle(async (req) => {
+  const row = await confirmMemory(Number(req.params.id));
+  await closeForMemory(row.id, "Confirmed in Shared memory");
+  return row;
+}));
+app.post("/api/coach/memory/:id/retire", handle(async (req) => {
+  const r = await retireMemory(Number(req.params.id));
+  await closeForMemory(r.retired, "Dropped in Shared memory");
+  return r;
+}));
+// Action centre decisions (src/actions/store.js): approve/reject/defer/close.
+app.post("/api/coach/actions/:id", handle((req) => decide(Number(req.params.id), String(req.body?.decision ?? ""), {
+  by: "Daniel (dashboard)", note: req.body?.note ? String(req.body.note).slice(0, 500) : null,
+})));
 app.post("/api/coach/checkin", handle((req) => {
   const { date = localDate(), pain_during, pain_next_morning, rpe, note } = req.body ?? {};
   const num = (v) => (v === "" || v == null ? undefined : Number(v));

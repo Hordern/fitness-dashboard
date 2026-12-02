@@ -383,3 +383,13 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 .btn.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); }
 .pause-form select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card, transparent); color: var(--text); }
 
+/* Action centre */
+.needs-list { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
+.needs-list li { margin: 3px 0; }
+.action-item { padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.action-head b { font-weight: 600; }
+.action-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.evidence { margin-top: 6px; font-size: 12px; }
+.evidence summary { cursor: pointer; }
+.evidence pre { white-space: pre-wrap; font-size: 11px; color: var(--muted); margin: 6px 0 0; }
+

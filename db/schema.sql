@@ -238,3 +238,37 @@ create table if not exists coach_memory (
   retired_at    timestamptz,
   superseded_by int references coach_memory (id)
 );
+
+-- Action centre (src/actions/): everything waiting on Daniel or being watched.
+-- Lifecycle: proposed → awaiting (a question) → approved/rejected/deferred →
+-- implemented → monitoring → closed, plus superseded and failed. `key` dedupes
+-- a finding against the plan version it was found on; a real plan change is
+-- still logged in plan_changes (plan_change_id links to it), and an outcome
+-- review points at its original decision through parent_id.
+create table if not exists coach_actions (
+  id              serial primary key,
+  key             text not null unique,
+  type            text not null check (type in ('progression', 'clarification', 'observation', 'planning', 'investigation', 'outcome_review')),
+  priority        int not null default 2,
+  title           text not null,
+  detail          text,
+  evidence        jsonb,
+  plan_version    text,
+  current_value   jsonb,
+  proposed_value  jsonb,
+  status          text not null default 'proposed' check (status in ('proposed', 'awaiting', 'approved', 'rejected', 'deferred', 'implemented', 'monitoring', 'closed', 'superseded', 'failed')),
+  decision        text,
+  decided_by      text,
+  decided_at      timestamptz,
+  review_criteria text,
+  review_on       date,
+  outcome         text check (outcome in ('achieved', 'not_achieved', 'inconclusive')),
+  outcome_note    text,
+  parent_id       int references coach_actions (id),
+  plan_change_id  int references plan_changes (id),
+  memory_id       int references coach_memory (id),
+  source          text not null,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now()
+);
+create index if not exists coach_actions_open_idx on coach_actions (status) where status not in ('closed', 'superseded', 'rejected');

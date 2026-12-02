@@ -13,6 +13,7 @@ import { reviewBlock } from "./coach/review.js";
 import { checkLifting } from "./lifting/coach.js";
 import { reviewLifting } from "./lifting/review.js";
 import { writeReading } from "./health/reading.js";
+import { detectActions } from "./actions/detect.js";
 
 await syncData();
 
@@ -46,5 +47,8 @@ if (localHour() >= COACH_HOUR_LOCAL && !done) {
   await recordSync("lift-review", () => reviewLifting());
   await recordSync("coach", () => runNightlyCoach());
 }
+
+// The action centre's findings (deterministic, idempotent): after every sync.
+await recordSync("actions", () => detectActions(today));
 
 await pool.end();

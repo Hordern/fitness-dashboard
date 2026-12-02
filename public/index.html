@@ -44,6 +44,7 @@
          under the morning reading. Sleep, weight and body battery are in Trends. -->
     <section id="fitness">
       <h2>Fitness</h2>
+      <article class="card needs" id="needsYou" hidden></article>
       <article class="card reading" id="reading" hidden></article>
       <div class="cards cards-4" id="fitnessCards"></div>
     </section>
@@ -134,6 +135,9 @@
     <section id="coach">
       <h2>Coach</h2>
       <article class="card note" id="note"><span class="muted">No note yet.</span></article>
+
+      <!-- Action centre (src/actions/): decisions, questions, changes being watched. -->
+      <article class="card" id="actionCentre"></article>
 
       <!-- Shared memory: what every coach keeps in mind (src/memory/store.js). -->
       <details class="card collapsible" id="memoryCard">

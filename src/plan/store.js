@@ -34,10 +34,11 @@ async function transaction(fn) {
 }
 
 async function logChange(client, { author, reason }, action, target, before, after) {
-  await client.query(
-    `insert into plan_changes (author, action, target, before, after, reason) values ($1, $2, $3, $4, $5, $6)`,
+  const { rows: [row] } = await client.query(
+    `insert into plan_changes (author, action, target, before, after, reason) values ($1, $2, $3, $4, $5, $6) returning id`,
     [author, action, target, before && JSON.stringify(before), after && JSON.stringify(after), reason],
   );
+  return row.id;
 }
 
 // Keeps a week's planned total in step with its days after an edit.
@@ -238,8 +239,8 @@ async function saveLiftingPlan(client, plan, meta, action, target, before, after
      on conflict (key) do update set value = excluded.value, updated_at = now()`,
     [JSON.stringify(value)],
   );
-  await logChange(client, meta, action, target, before, after);
-  return value;
+  const change_id = await logChange(client, meta, action, target, before, after);
+  return { plan: value, change_id };
 }
 
 export async function setLiftingPlan(plan, meta) {
@@ -248,11 +249,13 @@ export async function setLiftingPlan(plan, meta) {
   return transaction(async (client) => {
     const [old] = (await client.query(`select value from settings where key = 'lifting_plan'`)).rows;
     const summary = (p) => p?.sessions && { block: p.block?.name, sessions: p.sessions.map((s) => `${s.name} (${s.parts.reduce((n, x) => n + x.exercises.length, 0)})`) };
-    return saveLiftingPlan(client, plan, meta, "set_lifting_plan", "lifting_plan", summary(old?.value), summary(plan));
+    return (await saveLiftingPlan(client, plan, meta, "set_lifting_plan", "lifting_plan", summary(old?.value), summary(plan))).plan;
   });
 }
 
 // Change one exercise's prescription, e.g. { load_kg: 212.5 } after a progression.
+// meta.expect_version (the plan's updated_at) refuses the change if the plan has
+// moved on since a proposal was made, so a stale proposal can't apply.
 export const LIFT_FIELDS = ["load_kg", "load_note", "sets_min", "sets_max", "reps_min", "reps_max", "step_kg"];
 export async function updateLiftingExercise(sessionName, exerciseName, patch, meta) {
   requireMeta(meta);
@@ -261,6 +264,7 @@ export async function updateLiftingExercise(sessionName, exerciseName, patch, me
   return transaction(async (client) => {
     const [row] = (await client.query(`select value from settings where key = 'lifting_plan' for update`)).rows;
     const plan = row?.value;
+    if (meta.expect_version && plan?.updated_at !== meta.expect_version) throw new Error("The lifting plan has changed since this was proposed");
     const session = plan?.sessions?.find((s) => s.name.toLowerCase() === sessionName.toLowerCase());
     if (!session) throw new Error(`No session "${sessionName}". Sessions: ${plan?.sessions?.map((s) => s.name).join(", ")}`);
     const exercise = session.parts.flatMap((p) => p.exercises).find((e) => e.name.toLowerCase() === exerciseName.toLowerCase());
@@ -268,8 +272,8 @@ export async function updateLiftingExercise(sessionName, exerciseName, patch, me
     const before = Object.fromEntries(fields.map((f) => [f, exercise[f] ?? null]));
     for (const f of fields) exercise[f] = patch[f];
     delete exercise.derived; // a deliberate edit confirms a derived prescription
-    await saveLiftingPlan(client, plan, meta, "update_lift", `${session.name}: ${exercise.name}`, before, Object.fromEntries(fields.map((f) => [f, patch[f]])));
-    return { session: session.name, exercise: exercise.name, before, after: patch };
+    const { change_id } = await saveLiftingPlan(client, plan, meta, "update_lift", `${session.name}: ${exercise.name}`, before, Object.fromEntries(fields.map((f) => [f, patch[f]])));
+    return { session: session.name, exercise: exercise.name, before, after: patch, change_id };
   });
 }
 

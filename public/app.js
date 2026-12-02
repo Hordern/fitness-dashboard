@@ -1067,6 +1067,62 @@ async function api(url, method = "GET", body) {
 }
 const coachApi = (path, method, body) => api(`/api/coach${path}`, method, body);
 
+// ---------- Action centre ----------
+// Decisions and questions waiting on Daniel, changes being watched, and recent
+// decisions with their outcomes. A summary sits at the top of Fitness; the
+// detail is in Coach. Approving a change goes through the logged plan store.
+
+const ACTION_BUTTONS = {
+  clarification: [["approve", "Change the plan"], ["reject", "Keep the plan"], ["defer", "Ask me next week"]],
+  observation: [["approve", "Confirm"], ["reject", "Drop"]],
+  planning: [["defer", "Remind me in a week"], ["close", "Done"]],
+  investigation: [["close", "Resolved"], ["defer", "Later"]],
+  outcome_review: [["close", "Noted"]],
+  progression: [["close", "Stop watching"]],
+};
+const ACTION_LABEL = { clarification: "Question", observation: "Memory", planning: "Planning", investigation: "Data", outcome_review: "Outcome", progression: "Progression" };
+
+function actionItem(a, { buttons = true } = {}) {
+  const extra = a.type === "planning" && /next running block/.test(a.title) ? `<button class="btn small" data-action="planNextBlock">Plan with the coach</button>` : "";
+  const evidence = a.evidence && a.type !== "observation" ? `<details class="evidence"><summary class="muted">Evidence</summary>
+      ${a.review_criteria ? `<p><strong>Success looks like:</strong> ${esc(a.review_criteria)}${a.review_on ? ` (review by ${fmtShort(a.review_on)})` : ""}</p>` : ""}
+      <pre>${esc(JSON.stringify(a.evidence, null, 1))}</pre></details>` : "";
+  return `
+    <div class="action-item">
+      <div class="action-head"><span class="chip" style="--c: var(--muted)">${ACTION_LABEL[a.type] ?? a.type}</span> <b>${esc(a.title)}</b></div>
+      ${a.detail ? `<div class="caption">${esc(a.detail)}</div>` : ""}
+      ${a.outcome_note && a.status !== "awaiting" ? `<div class="caption">${esc(a.outcome_note)}</div>` : ""}
+      ${evidence}
+      ${buttons ? `<div class="action-buttons">${extra}${(ACTION_BUTTONS[a.type] ?? []).map(([d, t], i) =>
+        `<button class="btn small${i ? " ghost" : ""}" data-decide="${d}" data-id="${a.id}">${t}</button>`).join("")}</div>` : ""}
+    </div>`;
+}
+
+function renderActions(c) {
+  if (!c) return;
+  const waiting = [...c.clarifications, ...c.decisions];
+  const needs = $("needsYou");
+  needs.hidden = !waiting.length;
+  needs.innerHTML = `<div class="card-head">${label("Needs you", "spark", "--accent")}<a class="when" href="#coach">${waiting.length} in Coach ›</a></div>
+    <ul class="needs-list">${waiting.slice(0, 3).map((a) => `<li>${esc(a.title)}</li>`).join("")}</ul>`;
+  const section = (title, list, opts) => list.length ? `<h4 class="memory-kind">${title}</h4>${list.map((a) => actionItem(a, opts)).join("")}` : "";
+  const recent = c.recent.map((a) => `<div class="change"><b>${esc(a.title)}</b> · ${esc(a.outcome ? a.outcome.replace("_", " ") : a.status)}${a.outcome_note ? ` · ${esc(a.outcome_note)}` : ""}</div>`).join("");
+  $("actionCentre").innerHTML = `
+    <div class="card-head">${label("Action centre", "spark", "--accent")}<span class="when">${waiting.length ? `${waiting.length} waiting` : "nothing waiting"}</span></div>
+    ${section("Questions", c.clarifications)}
+    ${section("Decisions", c.decisions)}
+    ${section("Watching", c.monitoring)}
+    ${!waiting.length && !c.monitoring.length ? '<div class="empty">Nothing needs you right now.</div>' : ""}
+    ${recent ? `<details class="changes"><summary>Recently decided (${c.recent.length})</summary>${recent}</details>` : ""}`;
+  $("actionCentre").onclick = async (e) => {
+    const b = e.target.closest("[data-decide]");
+    if (!b) return;
+    b.disabled = true;
+    try { await coachApi(`/actions/${b.dataset.id}`, "POST", { decision: b.dataset.decide }); location.reload(); }
+    catch (err) { b.disabled = false; alert(err.message); }
+  };
+}
+
 // ---------- Shared memory ----------
 // Goals, constraints, observations, preferences and decisions every coach reads.
 // Daniel's entries are confirmed; a coach's suggestion shows "suggested" until
@@ -1316,6 +1372,7 @@ async function main() {
   renderHealth(data);
   renderNote(data.note, data.planChanges ?? []);
   renderMemory(data.memory);
+  renderActions(data.actions);
   renderWeek(data);
   renderPlan(data);
   renderPlanChanges(data.planChanges ?? []);

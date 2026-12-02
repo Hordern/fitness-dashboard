@@ -129,6 +129,7 @@ function compareExercise(pe, je, last) {
   if (status === "under_load" && prevTopKg != null && prevTopKg < pe.load_kg * (1 - LOAD_TOLERANCE)) {
     const used = top === prevTopKg ? `${top} kg both times` : `${top} and ${prevTopKg} kg`;
     next.clarify = `The plan says ${pe.load_kg} kg, but this time and on ${fmtDate(last.date)} you used ${used}. Keep ${pe.load_kg} kg as the target, or change the plan?`;
+    next.used_kg = top;
   }
   const drops = dropSets(je);
 
