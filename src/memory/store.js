@@ -99,9 +99,22 @@ export async function retireMemory(id) {
   return { retired: id };
 }
 
-// Confirmed constraints that hold a plan exercise, and the one (if any) holding `name`.
-export const exerciseHolds = () => query(`select id, text, exercise from coach_memory where kind = 'constraint' and exercise is not null and confirmed_at is not null and retired_at is null`);
-export const holdFor = (holds, name) => holds.find((h) => String(name ?? "").toLowerCase().includes(h.exercise)) ?? null;
+// Constraints that name a plan exercise. Confirmed ones hold it; suggested
+// (unconfirmed) ones are shown prominently until reviewed but change nothing.
+// Released only by retiring the entry; a passed review date flags it, never releases it.
+const HOLD_COLUMNS = "id, text, exercise, review_on::text";
+export const exerciseHolds = () => query(`select ${HOLD_COLUMNS} from coach_memory where kind = 'constraint' and exercise is not null and confirmed_at is not null and retired_at is null`);
+export const suggestedHolds = () => query(`select ${HOLD_COLUMNS} from coach_memory where kind = 'constraint' and exercise is not null and confirmed_at is null and retired_at is null`);
+
+// Exercise names compared as words: case, punctuation and plurals ignored, so
+// "leg extension" matches "Leg Extensions (machine)" but "row" doesn't match "narrow".
+export const exerciseWords = (s) => ` ${String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").map((w) => (w.length > 3 ? w.replace(/s$/, "") : w)).join(" ")} `;
+
+// The hold (if any) matching an exercise, by its name or any alias (JEFIT names).
+export function holdFor(holds, names) {
+  const all = (Array.isArray(names) ? names : [names]).filter(Boolean).map(exerciseWords);
+  return holds.find((h) => all.some((n) => n.includes(exerciseWords(h.exercise)))) ?? null;
+}
 
 // What a coach may suggest in its structured output (stored unconfirmed).
 export async function saveSuggestions(suggestions = [], source) {

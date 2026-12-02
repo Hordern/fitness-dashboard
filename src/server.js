@@ -18,7 +18,7 @@ import { latestReading } from "./health/reading.js";
 import { liftingWorkbook } from "./lifting/workbook.js";
 import { mountAuth, requireAuth } from "./auth.js";
 import { ask, closeChat, latestChat } from "./coach/ask.js";
-import { activeMemory, addMemory, confirmMemory, retireMemory, updateGoal } from "./memory/store.js";
+import { activeMemory, addMemory, confirmMemory, holdFor, retireMemory, updateGoal } from "./memory/store.js";
 import { bodyComposition, bodyInterpretation } from "./insights/body.js";
 import { todaySummary } from "./insights/today.js";
 import { bodyEvidence, cachedInterpretation } from "./insights/interpret.js";
@@ -122,15 +122,16 @@ app.get("/api/dashboard", async (_req, res, next) => {
       recentCheckins(7),
       query(`select date::text, flags, actions from readiness order by date desc limit 1`),
     ]);
-    const [lifting, insights, memory, actions, lastOk] = await Promise.all([liftingSummary(), healthInsights(), activeMemory(), actionCentre(),
-      query(`select source, max(finished_at) filter (where ok) as last_ok from sync_runs where source = any($1) group by source`, [SOURCES])]);
+    const [lifting, insights, memory, actions, lastOk, [todaysRun]] = await Promise.all([liftingSummary(), healthInsights(), activeMemory(), actionCentre(),
+      query(`select source, max(finished_at) filter (where ok) as last_ok from sync_runs where source = any($1) group by source`, [SOURCES]),
+      query(`select run_type, planned_min, status from plan_days where date = $1`, [localDate()])]);
     res.json({
       config: DASHBOARD, alerts: await alerts(), weeks, days, health, weights, runs, recent, gym, note: note[0] ?? null, syncs,
       gymPlan, gymLastDone: Object.fromEntries(lastByDay.map((r) => [r.name, r.last])), block, runningBlock, planChanges, liftingPlan, status, checkins, readiness: readiness ?? null,
       blockProgress: await blockProgress(runningBlock),
       lifting, insights, memory, actions,
       reading: await latestReading(),
-      today: todaySummary({ insights, actions, memory, holds: lifting?.holds ?? [], syncs: lastOk }),
+      today: todaySummary({ insights, actions, memory, holds: lifting?.holds ?? [], syncs: lastOk, week: lifting?.week ?? [], run: todaysRun ?? null, today: localDate() }),
       ...(await goalData({ weights, health, runs })),
       findings: await openFindings(),
       experiments: { list: await listExperiments(), measures: Object.fromEntries(Object.entries(MEASURES).map(([k, m]) => [k, m.label])) },
@@ -295,13 +296,13 @@ async function dataStatus() {
 // Lifting: the plan, the lifting block (week, key lifts), this week's sessions
 // against the weekly template, and recent sessions compared with the plan.
 async function liftingSummary() {
-  const { plan, sessions, week_volume, holds } = await recentLifting(14);
+  const { plan, sessions, week_volume, holds, suggested_holds } = await recentLifting(14);
   if (!plan?.sessions) return null;
   const today = localDate();
   // The plan's change history: every prescription change, by whom and why.
   const changes = await query(`select at, author, action, target, before, after, reason from plan_changes
                                where action in ('update_lift', 'set_lifting_plan') order by at desc limit 30`);
-  return { plan, block: await liftingBlock(plan, today), week: weekAdherence(plan, sessions, today, (n) => holds.some((h) => n.toLowerCase().includes(h.exercise))), week_volume, sessions, changes, holds };
+  return { plan, block: await liftingBlock(plan, today), week: weekAdherence(plan, sessions, today, (names) => !!holdFor(holds, names)), week_volume, sessions, changes, holds, suggested_holds };
 }
 
 // The active block's label ("Base block 1 · Week 1 of 3 · Build") and minutes

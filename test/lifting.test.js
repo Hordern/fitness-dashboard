@@ -181,7 +181,7 @@ test("muscle volume vs plan: complete weeks only, gaps traced to the exercises n
 
 test("a held exercise leaves the planned figure but its actual sets still count", () => {
   const free = muscleVolumeVsPlan(plan, history, "2026-12-09", 2).find((m) => m.muscle === "Triceps");
-  const held = muscleVolumeVsPlan(plan, history, "2026-12-09", 2, (n) => n === "Overhead extension").find((m) => m.muscle === "Triceps");
+  const held = muscleVolumeVsPlan(plan, history, "2026-12-09", 2, (names) => names.includes("Overhead extension")).find((m) => m.muscle === "Triceps");
   assert.ok(held.planned_per_week < free.planned_per_week);
   assert.deepEqual(held.weeks.map((w) => w.done), free.weeks.map((w) => w.done));
   assert.equal(held.not_done.some((x) => x.exercise === "Overhead extension"), false);

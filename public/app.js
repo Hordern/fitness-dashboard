@@ -146,13 +146,17 @@ function metricCard({ title, icon, color, date, value, unit, viz, verdict, capti
 const TONE_VAR = { good: "--ok", watch: "--warn", attention: "--attention", info: "--info" };
 function renderIntel(reading, today) {
   const lines = today?.lines ?? [];
-  const readingWhen = reading && (reading.date === todayIso()
-    ? `this morning, ${new Date(reading.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
-    : `from ${relDay(reading.date).toLowerCase()}, not today`);
-  $("intelCard").innerHTML = `<div class="card-head">${label("Today's intelligence", "spark", "--accent")}<span class="when">${today?.observed ? `Data from ${relDay(today.observed).toLowerCase()}` : ""}</span></div>
+  const current = reading?.date === todayIso();
+  const body = reading && `<div class="reading-headline">${esc(reading.headline)}</div><p class="reading-body">${esc(reading.body)}</p>`;
+  // Only today's reading is advice. An older one is dated history, collapsed,
+  // so it can't compete with today's facts (v1.4 R14-01).
+  const readingHtml = !reading ? "" : current
+    ? `<div class="intel-reading">${body}<div class="caption">Claude's reading this morning, ${esc(new Date(reading.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}. An interpretation of the numbers above, not a measurement.</div></div>`
+    : `<details class="intel-history"><summary>Earlier reading · ${esc(fmtShort(reading.date))} <span class="caption">history, not today's advice</span></summary>${body}
+        <div class="caption">Written ${esc(relDay(reading.date).toLowerCase())} from that day's data. Today's reading appears once today's readiness syncs.</div></details>`;
+  $("intelCard").innerHTML = `<div class="card-head">${label("Today's intelligence", "spark", "--accent")}<span class="when">${today?.calculated_at ? `Calculated ${new Date(today.calculated_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}</span></div>
     ${lines.length ? `<ul class="intel-lines">${lines.map((l) => `<li style="--c: var(${TONE_VAR[l.tone] ?? "--info"})"><i aria-hidden="true"></i><span>${l.href ? `<a href="${l.href}">${esc(l.text)}</a>` : esc(l.text)}</span></li>`).join("")}</ul>` : '<div class="empty">No readings for today yet.</div>'}
-    ${reading ? `<div class="intel-reading"><div class="reading-headline">${esc(reading.headline)}</div><p class="reading-body">${esc(reading.body)}</p>
-      <div class="caption">Claude's reading, ${esc(readingWhen)}. An interpretation of the numbers above, not a measurement.</div></div>` : ""}`;
+    ${readingHtml}`;
 }
 
 // Fitness → Discovery: open findings, related ones together (a muscle's volume
@@ -210,13 +214,16 @@ function renderTrainingSummary(lifting) {
   const t = todayIso();
   const today = lifting.week.find((w) => w.dates.includes(t)) ?? lifting.week.find((w) => w.date === t); // done today, else planned today
   const next = lifting.week.find((w) => w.date > t && !w.dates.length);
-  const holds = lifting.holds ?? [];
+  const holds = lifting.holds ?? [], suggested = lifting.suggested_holds ?? [];
+  const provisional = lifting.plan.sessions.flatMap((ps) => ps.parts.flatMap((p) => p.exercises)).filter((e) => e.derived).length;
   el.innerHTML = `<div class="card-head">${label("Training", "dumbbell", "--gym")}<a class="when" href="#training">Training ›</a></div>
     <div class="summary-rows">
       <div><span class="muted">Today</span><b>${today ? esc(today.session) : "Rest day"}</b>${today ? `<span class="caption">${today.dates.length ? `${today.exercises_done} of ${today.exercises_total} exercises recorded` : `Planned · not logged yet (${today.exercises_total} exercises)`}</span>` : ""}</div>
       <div><span class="muted">Next</span><b>${next ? esc(next.session) : "Next week"}</b>${next ? `<span class="caption">${esc(relDay(next.date))}</span>` : ""}</div>
     </div>
-    ${holds.length ? `<div class="caption hold-note">Suspended on purpose: ${holds.map((h) => esc(h.exercise)).join(", ")}</div>` : ""}`;
+    ${holds.length ? `<div class="caption hold-note">Suspended on purpose: ${holds.map((h) => esc(h.exercise)).join(", ")}</div>` : ""}
+    ${suggested.length ? `<div class="caption hold-note">Hold suggested, not confirmed: ${suggested.map((h) => esc(h.exercise)).join(", ")} (still in the plan until you review it in <a href="#coach">Coach</a>)</div>` : ""}
+    ${provisional ? `<div class="caption">${provisional} prescription${provisional === 1 ? " is" : "s are"} provisional (derived, not confirmed by you).</div>` : ""}`;
 }
 
 function renderHealth({ health, weights, insights }) {
@@ -514,8 +521,17 @@ function lastTimeFor(sessions, sessionName, exName) {
 // (today's counts once it's logged), else next week's first. Each exercise
 // shows its next target from last time, or the prescription.
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-// An exercise held by a confirmed constraint (same matching as src/memory/store.js holdFor).
-const heldFor = (lifting, name) => (lifting?.holds ?? []).find((h) => String(name).toLowerCase().includes(h.exercise));
+// Hold status comes from the server on each plan exercise (src/memory/store.js
+// holdFor, by name or alias): e.held = confirmed (suspended), e.suggested_hold =
+// suggested and not confirmed (shown, changes nothing), e.derived = provisional.
+const exerciseNote = (e) => e.held ? "" : e.suggested_hold
+  ? `<span class="chip" style="--c: var(--attention)" title="${esc(e.suggested_hold.text)}">hold suggested</span>`
+  : e.derived ? `<span class="chip" style="--c: var(--warn)" title="${esc(e.derived)}">provisional</span>` : "";
+
+// Gym comments on workouts from this date on were written (or rewritten) with the
+// current set definition (src/lifting/totals.js: drops counted separately).
+// Earlier ones are kept as written and labelled, not rewritten (v1.4 QA-02).
+const CURRENT_SET_COUNT_FROM = "2026-11-28";
 
 function renderNextGym(lifting) {
   const card = $("nextGymCard");
@@ -536,9 +552,10 @@ function renderNextGym(lifting) {
     <div class="block-title">${esc(ps.name)}</div>
     ${ps.parts.flatMap((part) => part.exercises).map((e) => {
       const last = lastTimeFor(sessions, ps.name, e.name);
-      const held = heldFor(lifting, e.name);
-      return `<div class="next-ex${held ? " suspended" : ""}"><span>${esc(e.name)}</span><span class="muted">${esc(held ? held.text_shown : last ? last.next.text : prescription(e))}</span></div>`;
+      return `<div class="next-ex${e.held ? " suspended" : ""}"><span>${esc(e.name)} ${exerciseNote(e)}</span><span class="muted">${esc(e.held ? e.held.text_shown : last ? last.next.text : prescription(e))}</span></div>`;
     }).join("")}
+    ${ps.parts.some((p) => p.exercises.some((e) => e.suggested_hold)) ? `<div class="caption hold-note">Hold suggested, not confirmed: ${ps.parts.flatMap((p) => p.exercises.filter((e) => e.suggested_hold)).map((e) => esc(e.suggested_hold.text.replace(/\.\s*$/, ""))).join("; ")}. <a href="#coach">Review in Coach</a>. Until then the plan applies as written.</div>` : ""}
+    ${ps.parts.some((p) => p.exercises.some((e) => e.derived)) ? `<div class="caption">Provisional: derived from your latest sessions and not yet confirmed by you.</div>` : ""}
     ${todays ? `<div class="caption">Today: ${esc(todays.session)}, ${todays.state === "done" ? "done" : `${todays.exercises_done} of ${todays.exercises_total} exercises done`}</div>` : ""}`;
 }
 
@@ -573,13 +590,13 @@ function renderLiftingPlan(lifting) {
           <tr><th>Exercise</th><th>Prescription</th><th>Last time</th><th>Next</th></tr>
           ${part.exercises.map((e) => {
             const last = latestFor(ps.name, e.name);
-            return `<tr><td>${esc(e.name)}${e.derived ? ' <span class="chip" style="--c: var(--warn)" title="' + esc(e.derived) + '">confirm</span>' : ""}</td>
+            return `<tr><td>${esc(e.name)} ${exerciseNote(e)}</td>
               <td>${esc(prescription(e))}</td>
               <td>${last ? `${esc(last.done)}<br>${liftChip(last.status)}` : '<span class="muted">—</span>'}</td>
-              <td>${heldFor(lifting, e.name) ? esc(heldFor(lifting, e.name).text_shown) : last ? esc(last.next.text) : ""}</td></tr>`;
+              <td>${e.held ? esc(e.held.text_shown) : last ? esc(last.next.text) : ""}</td></tr>`;
           }).join("")}
         </table></div>`).join("")}
-      ${plan.sessions.some((s) => s.parts.some((p) => p.exercises.some((e) => e.derived))) ? '<div class="caption"><span class="chip" style="--c: var(--warn)">confirm</span> prescriptions were derived from your latest session; confirm or change them through Claude.</div>' : ""}
+      ${plan.sessions.some((s) => s.parts.some((p) => p.exercises.some((e) => e.derived))) ? '<div class="caption"><span class="chip" style="--c: var(--warn)">provisional</span> prescriptions were derived from your latest session and aren\'t confirmed: confirm them in Coach › Action centre, or change them through Claude.</div>' : ""}
       <div class="caption">Updated ${relDay(plan.updated_at.slice(0, 10))} by ${esc(plan.updated_by)} · rest day: ${esc(plan.rest_day?.note ?? "Sunday")}</div>
       <a class="btn" href="/api/lifting.xlsx">Download program spreadsheet (.xlsx)</a>
       ${lifting.changes?.length ? `<details class="changes"><summary>Plan change history (${lifting.changes.length})</summary>${lifting.changes.map((c) => `
@@ -661,6 +678,7 @@ function renderLiftSessions(lifting) {
       </summary>
       ${stats(s)}
       ${(s.coach_comments ?? []).map((c, i, all) => `<div class="comment lift-comment">${all.length > 1 ? `<strong>Part ${i + 1}${i ? "" : " on its own"}</strong>` : ""}${markdown(c)}</div>`).join("")}
+      ${s.coach_comments?.length && s.date < CURRENT_SET_COUNT_FROM ? `<div class="caption">This comment was written at the time, before 2 Dec 2026, when drop sets were still counted as working sets. Its set counts can differ from the totals above, which use the current definition.</div>` : ""}
       <div class="table-scroll"><table class="weeks lift-table">
         <tr><th>Exercise</th><th>Today</th><th>${s.totals?.vs_last ? `vs ${fmtShort(s.totals.vs_last.date)}` : "vs last time"}</th><th>${s.superseded_by ? `Next time <span class="muted">(superseded ${fmtShort(s.superseded_by)})</span>` : "Next time"}</th></tr>
         ${s.exercises.map((e) => `<tr><td><button class="linkish" data-exercise="${esc(e.exercise)}">${esc(e.exercise)}</button></td>

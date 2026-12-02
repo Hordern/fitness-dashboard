@@ -1,24 +1,47 @@
-// Today's intelligence (feedback v1.3): a short, rule-based summary at the top
-// of Fitness. Each line says what the data shows and, where it matters, what to
-// do, with a link to where it is. Calculated from the same insights the cards
-// use; Claude's morning reading is shown beside it, never instead of it, so the
-// summary still works when AI is unavailable or over budget.
+// Today's intelligence (feedback v1.3, v1.4 R14-01): a short, rule-based
+// summary at the top of Fitness. Current facts come first: today's schedule
+// from BOTH plans (lifting and running; an empty running day is not a rest
+// day), then what today's data says and what it's missing. Anything from an
+// earlier day is labelled with its date, never presented as today's. Claude's
+// reading is shown beside it only if it's today's; an older one is history.
+// Works with no AI at all (unavailable or over budget).
 
 const TZ = process.env.TZ ?? "Australia/Melbourne";
 const STALE_HOURS = 36;
+const dayLabel = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
-export function todaySummary({ insights, actions, memory = [], holds = [], syncs = [], now = Date.now() }) {
+// Today's sessions from both plans: { text, rest }.
+export function todaysSchedule({ week = [], run = null, today }) {
+  const gym = week.find((w) => w.dates?.includes(today)) ?? week.find((w) => w.date === today);
+  const parts = [];
+  if (gym) parts.push(`${gym.session} (gym, ${gym.dates?.includes(today) ? (gym.state === "done" ? "done" : `${gym.exercises_done} of ${gym.exercises_total} exercises logged`) : "planned, not logged yet"})`);
+  if (run?.run_type && run.run_type !== "rest") parts.push(`${run.run_type} run${run.planned_min ? ` ${run.planned_min} min` : ""} (${run.status === "done" ? "done" : "planned"})`);
+  return parts.length ? { text: `Today: ${parts.join(" and ")}.`, rest: false } : { text: "Today: no gym or running session planned.", rest: true };
+}
+
+export function todaySummary({ insights, actions, memory = [], holds = [], syncs = [], week = [], run = null, today = null, now = Date.now() }) {
+  today ??= new Date(now).toLocaleDateString("en-CA", { timeZone: TZ });
   const lines = [];
   const add = (text, href = null, tone = "info") => lines.push({ text, href, tone });
+  add(todaysSchedule({ week, run, today }).text, "#training");
+  // Health numbers are today's only if Garmin has a row for today; otherwise
+  // they're dated, and what's missing is said plainly.
+  const current = insights?.date === today;
+  const from = insights && !current ? ` (from ${dayLabel(insights.date)})` : "";
   const rd = insights?.readiness, load = insights?.load, rhr = insights?.resting_hr, hrv = insights?.hrv;
-  if (rd) {
+  const missing = [!(current && rd) && "readiness", !(current && hrv?.value != null) && "HRV", !(current && load?.ratio != null) && "training load"].filter(Boolean);
+  if (missing.length) {
+    const garmin = syncs.find((x) => x.source === "garmin")?.last_ok;
+    add(`Not in yet for today: ${missing.join(", ")}${garmin ? ` (Garmin last synced ${new Date(garmin).toLocaleString("en-AU", { weekday: "short", hour: "numeric", minute: "2-digit", timeZone: TZ })})` : ""}. No readiness call is made without them.`, null, "attention");
+  }
+  if (rd && current) {
     const limiter = rd.limiter ? ` ${rd.limiter.label} is the weakest factor (${rd.limiter.pct}%).` : "";
     add(`Readiness ${rd.score} (${String(rd.level ?? "").toLowerCase()}).${limiter}`, "#fitness", rd.verdict?.tone === "good" ? "good" : "watch");
   }
   const flags = [hrv?.verdict?.tone !== "good" && hrv && `HRV ${hrv.value} ms is ${hrv.verdict.text.toLowerCase()}`,
     rhr?.delta >= 3 && `resting HR is ${rhr.delta} bpm above normal`].filter(Boolean);
-  if (flags.length) add(`${flags.join("; ")}.`.replace(/^./, (c) => c.toUpperCase()), "#fitness", "watch");
-  if (load?.ratio != null) {
+  if (flags.length) add(`${flags.join("; ")}${from}.`.replace(/^./, (c) => c.toUpperCase()), "#fitness", "watch");
+  if (load?.ratio != null && current) {
     const state = load.ratio > (load.band?.[1] ?? 1.3) ? "ramping up" : load.ratio < (load.band?.[0] ?? 0.8) ? "lighter than usual" : "steady";
     add(`Training load is ${state}: the 7-day load is ${Math.round(load.ratio * 100)}% of your 4-week average.`, "#training");
   }

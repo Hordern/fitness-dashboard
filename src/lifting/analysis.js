@@ -8,7 +8,7 @@
 import { dropSets as allDropSets, workingSets as allWorkingSets, workoutTotals } from "./totals.js";
 import { getSetting, query } from "../db.js";
 import { SECONDARY_WEIGHT, muscleOf, secondaryOf } from "./muscles.js";
-import { exerciseHolds, holdFor } from "../memory/store.js";
+import { exerciseHolds, holdFor, suggestedHolds } from "../memory/store.js";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const weekday = (iso) => WEEKDAYS[new Date(iso + "T00:00:00Z").getUTCDay()];
@@ -317,7 +317,17 @@ export async function recentLifting(days = 14) {
     for (const m of s.missing ?? []) if (holdFor(holds, m.exercise)) m.held = true;
     s.state = workoutState(s, today);
   }
-  return { plan, sessions, week_volume: weekVolume(plan, history, today), holds: holds.map((h) => ({ exercise: h.exercise, text: h.text, text_shown: suspendedText(h) })) };
+  // Each plan exercise says whether a constraint holds it (confirmed) or a
+  // suggested one names it (not confirmed: shown, changes nothing), by name or alias.
+  const suggested = await suggestedHolds();
+  for (const ps of plan?.sessions ?? []) for (const part of ps.parts) for (const e of part.exercises) {
+    const names = [e.name, ...(e.jefit ?? [])];
+    const hold = holdFor(holds, names), maybe = !hold && holdFor(suggested, names);
+    if (hold) e.held = { id: hold.id, text: hold.text, text_shown: suspendedText(hold) };
+    if (maybe) e.suggested_hold = { id: maybe.id, text: maybe.text };
+  }
+  const shown = (h) => ({ id: h.id, exercise: h.exercise, text: h.text, review_on: h.review_on, text_shown: suspendedText(h) });
+  return { plan, sessions, week_volume: weekVolume(plan, history, today), holds: holds.map(shown), suggested_holds: suggested.map(shown) };
 }
 
 // complete: every planned exercise done · in_progress: some missing, still today
@@ -377,7 +387,7 @@ export function weekVolume(plan, workouts, today) {
 // week (the sum of every plan session's prescribed sets). Weeks are Mon–Sun and
 // only complete weeks are counted. For each muscle: planned per week, done each
 // week, and the planned exercises that weren't done (the usual cause of a gap).
-// isHeld(name): exercises suspended by a confirmed constraint leave the planned
+// isHeld(names): given an exercise's name and aliases, true if a confirmed constraint holds it; held exercises leave the planned
 // figure (so they don't read as missed work); what was actually done still counts.
 export function muscleVolumeVsPlan(plan, workouts, today, weeks = 4, isHeld = () => false) {
   const d = new Date(today + "T00:00:00Z");
@@ -385,7 +395,7 @@ export function muscleVolumeVsPlan(plan, workouts, today, weeks = 4, isHeld = ()
   const mondays = Array.from({ length: weeks }, (_, i) => new Date(thisMonday - (i + 1) * 7 * 86_400_000).toISOString().slice(0, 10)).reverse();
   const all = plan.sessions.flatMap((ps) => planExercises(ps).map((pe) => ({ ...pe, session: ps.name })));
   const planned = new Map();
-  for (const pe of all.filter((x) => !isHeld(x.name))) {
+  for (const pe of all.filter((x) => !isHeld([x.name, ...(x.jefit ?? [])]))) {
     const m = muscleOf(pe.name);
     if (m) planned.set(m, (planned.get(m) ?? 0) + (pe.sets_max ?? pe.sets ?? pe.sets_min ?? 0));
   }
@@ -413,9 +423,9 @@ export function muscleVolumeVsPlan(plan, workouts, today, weeks = 4, isHeld = ()
       muscle, planned_per_week: perWeek, weeks: mondays.map((from, i) => ({ from, done: byWeek[i] })),
       pct_of_plan: perWeek ? Math.round((total / (perWeek * weeks)) * 100) : null,
       weeks_short: byWeek.filter((x) => x < perWeek * 0.7).length,
-      not_done: all.filter((pe) => muscleOf(pe.name) === muscle && !isHeld(pe.name)).map((pe) => ({ exercise: pe.name, session: pe.session, done_in_weeks: exDone.get(`${pe.session}:${pe.name}`)?.size ?? 0 }))
+      not_done: all.filter((pe) => muscleOf(pe.name) === muscle && !isHeld([pe.name, ...(pe.jefit ?? [])])).map((pe) => ({ exercise: pe.name, session: pe.session, done_in_weeks: exDone.get(`${pe.session}:${pe.name}`)?.size ?? 0 }))
         .filter((x) => x.done_in_weeks < weeks),
-      held: all.filter((pe) => muscleOf(pe.name) === muscle && isHeld(pe.name)).map((pe) => ({ exercise: pe.name, session: pe.session })),
+      held: all.filter((pe) => muscleOf(pe.name) === muscle && isHeld([pe.name, ...(pe.jefit ?? [])])).map((pe) => ({ exercise: pe.name, session: pe.session })),
     };
   });
 }
@@ -427,7 +437,7 @@ export function weekAdherence(plan, sessions, today, isHeld = () => false) {
   return plan.sessions.map((ps) => {
     const done = sessions.filter((s) => s.date >= monday && s.plan_session === ps.name);
     const exercisesDone = new Set(done.flatMap((s) => s.exercises.map((e) => e.exercise)));
-    const total = planExercises(ps).filter((pe) => !isHeld(pe.name)).length; // suspended exercises aren't expected
+    const total = planExercises(ps).filter((pe) => !isHeld([pe.name, ...(pe.jefit ?? [])])).length; // suspended exercises aren't expected
     // The plan session's date this week, to tell "missed" (day gone, nothing done) from "not yet".
     const planned = new Date(Date.parse(monday) + WEEK_ORDER.indexOf(ps.weekday) * 86_400_000).toISOString().slice(0, 10);
     const state = exercisesDone.size >= total ? "done"

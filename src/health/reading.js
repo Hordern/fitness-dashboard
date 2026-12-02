@@ -9,6 +9,8 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import * as z from "zod";
 import { query } from "../db.js";
 import { healthInsights } from "./insights.js";
+import { getLiftingPlan } from "../lifting/analysis.js";
+import { activeMemory, memoryPrompt } from "../memory/store.js";
 
 const MODEL = process.env.CLAUDE_MODEL ?? "claude-opus-5-5";
 
@@ -26,6 +28,11 @@ export async function composeReading(today) {
   const [plan] = await query(`select run_type, planned_min, gym, notes from plan_days where date = $1`, [today]);
   const [checkin] = await query(`select date::text, pain_during, pain_next_morning, rpe, note from checkins where date >= $1::date - 3 order by date desc limit 1`, [today]);
   const [block] = await query(`select name, rules from training_blocks where active limit 1`);
+  // Both plans: the lifting session for today's weekday, with any held or provisional exercises.
+  const weekday = new Date(today + "T12:00:00Z").toLocaleDateString("en-AU", { weekday: "short", timeZone: "UTC" }).slice(0, 3);
+  const lifting = (await getLiftingPlan())?.sessions?.find((ps) => ps.weekday === weekday) ?? null;
+  const memory = memoryPrompt(await activeMemory());
+  const todaysLifting = lifting && { session: lifting.name, exercises: lifting.parts.flatMap((p) => p.exercises.map((e) => e.name)) };
   const response = await runAi("morning-reading", { event_key: `reading:${today}`, discretionary: true }, () => new Anthropic().messages.parse({
     model: MODEL,
     max_tokens: 2000,
@@ -34,11 +41,13 @@ export async function composeReading(today) {
       "You read Daniel's morning health numbers for his fitness dashboard. Each metric is already compared with his own normal " +
       "(verdict, band, delta); explain them together in plain words, like a coach glancing at his watch with him. Facts come only " +
       "from the JSON. Don't repeat every number, don't diagnose, and don't give medical advice. Never suggest training beyond " +
-      "todays_plan or against the active block's rules (e.g. no extra or harder sessions on a rest day). At most three sentences, " +
+      "todays_running_plan or todays_lifting_session, or against the active block's rules or a constraint. Today is a rest day only if " +
+      "BOTH todays_running_plan has no run and todays_lifting_session is null; an empty running day with a lifting session is a gym day. " +
+      "Treat unconfirmed memory as unconfirmed. At most three sentences, " +
       "under 70 words. Australian spelling.",
     messages: [{
       role: "user",
-      content: `Today is ${today}.\n\n\`\`\`json\n${JSON.stringify({ insights, todays_plan: plan ?? null, active_block: block ?? null, latest_checkin: checkin ?? null })}\n\`\`\``,
+      content: `Today is ${today}.\n\n\`\`\`json\n${JSON.stringify({ insights, todays_running_plan: plan ?? null, todays_lifting_session: todaysLifting, active_block: block ?? null, latest_checkin: checkin ?? null })}\n\`\`\`\n\n${memory}`,
     }],
   }));
   if (response.stop_reason === "refusal") throw new Error("Claude declined to write the reading");
