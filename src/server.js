@@ -18,7 +18,10 @@ import { latestReading } from "./health/reading.js";
 import { liftingWorkbook } from "./lifting/workbook.js";
 import { mountAuth, requireAuth } from "./auth.js";
 import { ask, closeChat, latestChat } from "./coach/ask.js";
-import { activeMemory, addMemory, confirmMemory, retireMemory } from "./memory/store.js";
+import { activeMemory, addMemory, confirmMemory, retireMemory, updateGoal } from "./memory/store.js";
+import { bodyComposition } from "./insights/body.js";
+import { crossInsights } from "./insights/cross.js";
+import { exerciseDrilldown } from "./lifting/session-detail.js";
 import { actionCentre, closeForMemory, decide } from "./actions/store.js";
 
 const app = express();
@@ -121,6 +124,8 @@ app.get("/api/dashboard", async (_req, res, next) => {
       reading: await latestReading(),
       memory: await activeMemory(),
       actions: await actionCentre(),
+      body: bodyComposition(weights),
+      cross: await crossInsights(localDate()),
     });
   } catch (err) {
     next(err);
@@ -136,6 +141,11 @@ app.get("/api/dashboard", async (_req, res, next) => {
 const STATE_COOKIE = "withings_oauth_state";
 
 // The lifting program as an Excel workbook, built fresh from the data on each download.
+// Gym drill-down: one exercise's history, estimated strength and plateaus.
+app.get("/api/lifting/exercise", async (req, res, next) => {
+  try { res.json(await exerciseDrilldown(String(req.query.name ?? "").slice(0, 120))); } catch (err) { next(err); }
+});
+
 app.get("/api/lifting.xlsx", async (_req, res, next) => {
   try {
     const today = localDate();
@@ -220,6 +230,7 @@ app.post("/api/coach/memory/:id/confirm", handle(async (req) => {
   await closeForMemory(row.id, "Confirmed in Shared memory");
   return row;
 }));
+app.post("/api/coach/memory/:id/goal", handle((req) => updateGoal(Number(req.params.id), req.body ?? {})));
 app.post("/api/coach/memory/:id/retire", handle(async (req) => {
   const r = await retireMemory(Number(req.params.id));
   await closeForMemory(r.retired, "Dropped in Shared memory");

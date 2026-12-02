@@ -45,6 +45,7 @@
     <section id="fitness">
       <h2>Fitness</h2>
       <article class="card needs" id="needsYou" hidden></article>
+      <article class="card" id="goalsCard" hidden></article>
       <article class="card reading" id="reading" hidden></article>
       <div class="cards cards-4" id="fitnessCards"></div>
     </section>
@@ -100,6 +101,8 @@
       </details>
       <div class="card" id="weekVolume" hidden></div>
       <div class="card" id="gymList"></div>
+      <!-- One exercise's history, opened from the exercise name in a workout. -->
+      <div class="card" id="exerciseCard" hidden></div>
       <!-- JEFIT's own routine from before the lifting plan: reference only, not used for any check. -->
       <details class="card collapsible legacy" id="gymPlanCard">
         <summary class="card-head" id="gymPlanHead"></summary>
@@ -110,6 +113,10 @@
     <section id="trends">
       <h2>Trends</h2>
       <div class="cards cards-3" id="trendCards"></div>
+      <div class="cards cards-2">
+        <article class="card" id="bodyCard"></article>
+        <article class="card" id="patternsCard"></article>
+      </div>
       <div class="cards cards-2">
         <div class="card">
           <div class="card-head"><span class="label" style="--c: var(--heart)">Resting HR &amp; HRV</span></div>

@@ -71,7 +71,22 @@ function ring(value, max, color, text = `/${max}`, size = 76) {
   </svg>`;
 }
 
-// Sparkline: a soft filled trend line ending in a dot on the latest value.
+// Sparkline: the last 14 days as a line, real values only. Each point has a
+// title (hover, or tap-and-hold) with its date and value. Fewer than 7 readings:
+// no line, rather than one drawn from too little data.
+function spark(rows, key, color, fmt = (n) => n, { days = 14, min = 7, w = 132, h = 30 } = {}) {
+  const since = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+  const pts = rows.filter((r) => String(r.date).slice(0, 10) > since && r[key] != null).map((r) => ({ date: String(r.date).slice(0, 10), v: Number(r[key]) }));
+  if (pts.length < min) return `<div class="spark-none">Not enough readings for a ${days}-day trend</div>`;
+  const lo = Math.min(...pts.map((p) => p.v)), hi = Math.max(...pts.map((p) => p.v)), span = hi - lo || 1;
+  const t0 = Date.parse(pts[0].date), t1 = Math.max(Date.parse(pts.at(-1).date), t0 + 1);
+  const xy = pts.map((p) => [3 + ((Date.parse(p.date) - t0) / (t1 - t0)) * (w - 6), h - 4 - ((p.v - lo) / span) * (h - 8)]);
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Last 14 days: ${esc(pts.map((p) => fmt(p.v)).join(", "))}">
+    <polyline points="${xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}" fill="none" stroke="var(${color})" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+    ${xy.map(([x, y], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${i === xy.length - 1 ? 2.8 : 6}" fill="${i === xy.length - 1 ? `var(${color})` : "transparent"}"><title>${esc(fmtShort(pts[i].date))}: ${esc(fmt(pts[i].v))}</title></circle>`).join("")}
+  </svg>`;
+}
+
 // Where today sits against Daniel's normal: the usual range shaded, a dot for
 // today, a tick for the average. `band` [lo, hi]; the scale pads around it.
 function rangeBar({ value, band, mark, color, fmt = (n) => n }, w = 132, h = 52) {
@@ -103,7 +118,7 @@ const chip = (word) => (word ? `<span class="chip" style="--c: var(${statusColor
 // ---------- Health cards ----------
 
 const TONE = { good: "--ok", watch: "--warn", low: "--bad" };
-function metricCard({ title, icon, color, date, value, unit, viz, verdict, caption }) {
+function metricCard({ title, icon, color, date, value, unit, viz, verdict, caption, trend }) {
   return `<div class="card">
     <div class="card-head">${label(title, icon, color)}<span class="when">${date && date.slice(0, 10) !== todayIso() ? relDay(date) : ""}</span></div>
     <div class="metric">
@@ -112,6 +127,7 @@ function metricCard({ title, icon, color, date, value, unit, viz, verdict, capti
     </div>
     ${verdict ? `<div class="verdict" style="--c: var(${TONE[verdict.tone] ?? "--muted"})"><i></i>${esc(verdict.text)}</div>` : ""}
     <div class="caption">${caption ?? ""}</div>
+    ${trend ? `<div class="trend-row"><span class="muted">14 days</span>${trend}</div>` : ""}
   </div>`;
 }
 
@@ -148,24 +164,28 @@ function renderHealth({ health, weights, insights }) {
       value: rd?.score, viz: rd && ring(rd.score, 100, "--ready", rd.level?.toLowerCase() ?? ""),
       verdict: rd?.verdict,
       caption: rd ? factors.map((f) => `${esc(f.label)} ${f.pct}`).join(" · ") : waiting,
+      trend: rd && spark(health, "readiness_score", "--ready"),
     }),
     metricCard({
       title: "HRV", icon: "wave", color: "--hrv", date: insights?.date,
       value: hrv?.value, unit: "ms", viz: hrv && rangeBar({ value: hrv.value, band: hrv.band, mark: hrv.weekly_avg, color: "--hrv" }),
       verdict: hrv?.verdict,
       caption: hrv ? `Overnight${hrv.weekly_avg != null ? ` · 7-day average ${hrv.weekly_avg}` : ""}` : waiting,
+      trend: hrv && spark(health, "hrv_last_night", "--hrv", (n) => `${n} ms`),
     }),
     metricCard({
       title: "Resting HR", icon: "heart", color: "--heart", date: insights?.date,
       value: rhr?.value, unit: "bpm", viz: rhr && rangeBar({ value: rhr.value, band: rhr.band, mark: rhr.normal, color: "--heart" }),
       verdict: rhr?.verdict,
       caption: rhr?.normal != null ? `Normal ${rhr.normal} bpm, from the last 30 days` : rhr ? "" : waiting,
+      trend: rhr && spark(health, "resting_hr", "--heart", (n) => `${n} bpm`),
     }),
     metricCard({
       title: "Training Load", icon: "load", color: "--load", date: insights?.date,
       value: load?.value, viz: load?.ratio != null && rangeBar({ value: load.ratio, band: load.band, mark: 1, color: "--load", fmt: (n) => `×${n}` }),
       verdict: load?.verdict,
       caption: load?.chronic ? `7-day load vs ${load.chronic} average over 4 weeks` : load ? "7-day load" : waiting,
+      trend: load && spark(health, "acute_load", "--load"),
     }),
   ].join("");
   $("trendCards").innerHTML = [
@@ -513,9 +533,10 @@ function renderWeekVolume(wv) {
     ${wv.muscles.map((m) => `<div class="vol-row">
       <span class="vol-name">${esc(m.muscle)}</span>
       <span class="vol-bar"><span class="vol-done" style="width:${(m.done / max) * 100}%"></span><span class="vol-planned" style="width:${(m.planned / max) * 100}%"></span></span>
-      <span class="vol-num"><b>${m.done}</b>${m.planned ? `<span class="muted"> + ${m.planned}</span>` : ""}</span>
+      <span class="vol-num"><b>${m.done}</b>${m.planned ? `<span class="muted"> + ${m.planned}</span>` : ""}${m.done_secondary ? `<span class="vol-sec" title="Secondary work this week, counted at ${wv.secondary_weight} of a set">+${m.done_secondary} sec.</span>` : ""}</span>
     </div>`).join("")}
-    <div class="caption"><b>${done}</b> working sets done${wv.sessions_left.length ? `, ${planned} still to come in ${esc(wv.sessions_left.join(", "))}` : ""}. Warm-ups and drop sets aren't counted.</div>`;
+    <div class="caption"><b>${done}</b> working sets done${wv.sessions_left.length ? `, ${planned} still to come in ${esc(wv.sessions_left.join(", "))}` : ""}. Warm-ups and drop sets aren't counted.
+      "sec." is secondary work (e.g. chest on close-grip bench), counted as ${wv.secondary_weight} of a set: an estimate, not a measurement, and kept out of the main count.</div>`;
 }
 
 // Gym: each workout as its plan session (two-part workouts joined), every exercise against the plan,
@@ -561,7 +582,7 @@ function renderLiftSessions(lifting) {
       ${(s.coach_comments ?? []).map((c, i, all) => `<div class="comment lift-comment">${all.length > 1 ? `<strong>Part ${i + 1}${i ? "" : " on its own"}</strong>` : ""}${markdown(c)}</div>`).join("")}
       <div class="table-scroll"><table class="weeks lift-table">
         <tr><th>Exercise</th><th>Today</th><th>${s.totals?.vs_last ? `vs ${fmtShort(s.totals.vs_last.date)}` : "vs last time"}</th><th>${s.superseded_by ? `Next time <span class="muted">(superseded ${fmtShort(s.superseded_by)})</span>` : "Next time"}</th></tr>
-        ${s.exercises.map((e) => `<tr><td>${esc(e.exercise)}</td>
+        ${s.exercises.map((e) => `<tr><td><button class="linkish" data-exercise="${esc(e.exercise)}">${esc(e.exercise)}</button></td>
           <td>${esc(e.done)}${e.drops ? `<div class="muted">drop ${esc(e.drops)}</div>` : ""}</td>
           <td>${progressText(e.progress && { ...e.progress, text: e.progress.text.replace(/ vs \d+ \w+$/, "") })}</td>
           <td class="${s.superseded_by ? "superseded" : ""}">${e.status === "progress_ready" ? liftChip(e.status) + " " : ""}${esc(e.next.text)}${e.next.clarify && !s.superseded_by ? `<div class="clarify">${esc(e.next.clarify)}</div>` : ""}</td></tr>`).join("")}
@@ -1123,6 +1144,88 @@ function renderActions(c) {
   };
 }
 
+// ---------- Goals (Fitness) ----------
+// Confirmed goals from the shared memory, with the target, baseline and
+// success measure Daniel sets. Nothing is assumed: no target means none shown.
+
+function renderGoals(memory = []) {
+  const goals = memory.filter((m) => m.kind === "goal" && m.confirmed_at);
+  const card = $("goalsCard");
+  card.hidden = !goals.length;
+  if (!goals.length) return;
+  card.innerHTML = `<div class="card-head">${label("Goals", "spark", "--accent")}<span class="when">${goals.length}</span></div>
+    ${goals.map((g) => `<div class="goal">
+      <div>${esc(g.text)}</div>
+      <div class="caption">${[g.target && `Target: ${esc(g.target)}`, g.baseline && `Baseline: ${esc(g.baseline)}`, g.success_criteria && `Success: ${esc(g.success_criteria)}`].filter(Boolean).join(" · ") || "No measurable target set"}</div>
+      <details class="pause-form"><summary class="muted">${g.target ? "Edit" : "Set a target"}…</summary>
+        <form data-goal="${g.id}">
+          <label>Target <input name="target" maxlength="200" value="${esc(g.target ?? "")}" placeholder="e.g. 3 runs a week for 8 weeks"></label>
+          <label>Baseline <input name="baseline" maxlength="200" value="${esc(g.baseline ?? "")}" placeholder="where it stands now"></label>
+          <label>Success looks like <input name="success_criteria" maxlength="200" value="${esc(g.success_criteria ?? "")}"></label>
+          <button class="btn" type="submit">Save</button>
+        </form></details>
+    </div>`).join("")}`;
+  card.onsubmit = async (e) => {
+    e.preventDefault();
+    await coachApi(`/memory/${e.target.dataset.goal}/goal`, "POST", Object.fromEntries(new FormData(e.target)));
+    location.reload();
+  };
+}
+
+// ---------- Body composition and patterns (Trends) ----------
+
+function renderBody(b) {
+  if (!b) return;
+  const t = (x, unit, what) => !x?.enough ? `<div class="caption">${what}: not enough readings (${x?.n ?? 0})</div>`
+    : `<div class="body-row"><span>${what}</span><b>${x.verdict}</b><span class="muted">${x.change > 0 ? "+" : ""}${x.change} ${unit} ± ${x.margin} · ${x.n} readings</span></div>`;
+  const w = b.weight_7d;
+  $("bodyCard").innerHTML = `<div class="card-head">${label("Body composition", "scale", "--weight")}<span class="when">Withings</span></div>
+    ${w.avg != null ? `<div class="metric"><div><span class="big">${w.avg.toFixed(1)}</span><span class="unit">kg 7-day average</span></div></div>
+      <div class="caption">${w.change != null ? `${w.change > 0 ? "+" : ""}${w.change.toFixed(1)} kg vs the 7 days before (${w.n} and ${w.prev_n} weigh-ins)` : `${w.n} weigh-ins this week`}</div>` : '<div class="empty">No weigh-ins this week.</div>'}
+    ${t(b.fat_30d, "pts", "Body fat, 30 days")}
+    ${t(b.muscle_90d, "kg", "Muscle mass, 90 days")}
+    <div class="caption">Single readings swing with water and food, so these are fitted trends with their uncertainty (±2 standard errors). A change inside it is "no clear change".</div>`;
+}
+
+function renderPatterns(c) {
+  if (!c) return;
+  const item = (x) => `<div class="pattern">
+    <div class="row-title">${esc(x.question)}</div>
+    <p>${esc(x.summary)}</p>
+    ${x.knee ? `<p class="caption">${esc(x.knee)}</p>` : ""}
+    <details class="evidence"><summary class="muted">How this was worked out</summary>
+      <p>${esc(x.method)}</p>
+      ${x.caveats ? `<p><strong>Other explanations:</strong> ${esc(x.caveats.join("; "))}.</p>` : ""}
+      ${x.exercises ? `<ul>${x.exercises.map((e) => `<li>${esc(e.name)}: ${e.before} → ${e.recent} kg (${e.pct > 0 ? "+" : ""}${e.pct}%)</li>`).join("")}</ul>` : ""}
+    </details></div>`;
+  $("patternsCard").innerHTML = `<div class="card-head">${label("Patterns", "spark", "--coach")}<span class="when">exploratory</span></div>
+    ${item(c.strength)}${item(c.legs)}
+    <div class="caption">Personal correlations with their sample sizes, not proof of cause.</div>`;
+}
+
+// ---------- Exercise drill-down (Gym) ----------
+
+async function openExercise(name) {
+  const card = $("exerciseCard");
+  card.hidden = false;
+  card.innerHTML = `<div class="empty">Loading ${esc(name)}…</div>`;
+  card.scrollIntoView({ behavior: "smooth", block: "start" });
+  const d = await (await fetch(`/api/lifting/exercise?name=${encodeURIComponent(name)}`)).json();
+  const e1 = d.history.filter((h) => h.best_e1rm_kg).slice(0, 14).reverse();
+  card.innerHTML = `<div class="card-head">${label(d.exercise, "dumbbell", "--gym")}<button class="icon-btn" id="closeExercise" aria-label="Close">×</button></div>
+    ${d.prescriptions.length ? `<div class="caption">Plan: ${d.prescriptions.map((p) => `${esc(p.session)} ${p.load_kg != null ? `${p.load_kg} kg ` : ""}${p.sets} × ${p.reps}`).join(" · ")}</div>` : ""}
+    ${d.plateaus.map((p) => `<div class="clarify">Possible plateau. ${esc(p.text)} Best before: ${esc(p.best_before)}.</div>`).join("")}
+    ${e1.length >= 3 ? `<div class="trend-row"><span class="muted">Estimated 1RM, last ${e1.length}</span>${spark(e1.map((h) => ({ date: h.date, v: h.best_e1rm_kg })), "v", "--gym", (n) => `${n} kg`, { days: 400, min: 3, w: 180, h: 34 })}</div>` : ""}
+    <div class="table-wrap"><table class="lift-table">
+      <tr><th>Date</th><th>Session</th><th>Working sets</th><th>e1RM</th><th>Volume</th><th>Drop-off</th><th>Rest</th></tr>
+      ${d.history.slice(0, 20).map((h) => `<tr><td>${fmtShort(h.date)}</td><td>${esc(h.session ?? "")}</td>
+        <td>${esc(h.sets)}${h.drops ? `<div class="muted">drop ${esc(h.drops)}</div>` : ""}</td>
+        <td>${h.best_e1rm_kg ?? "—"}</td><td>${h.volume_kg.toLocaleString()}</td><td>${h.rep_dropoff ?? "—"}</td><td>${h.avg_rest_s ? `${Math.floor(h.avg_rest_s / 60)}:${String(h.avg_rest_s % 60).padStart(2, "0")}` : "—"}</td></tr>`).join("")}
+    </table></div>
+    <div class="caption">${esc(d.method)}</div>`;
+  $("closeExercise").onclick = () => (card.hidden = true);
+}
+
 // ---------- Shared memory ----------
 // Goals, constraints, observations, preferences and decisions every coach reads.
 // Daniel's entries are confirmed; a coach's suggestion shows "suggested" until
@@ -1373,6 +1476,10 @@ async function main() {
   renderNote(data.note, data.planChanges ?? []);
   renderMemory(data.memory);
   renderActions(data.actions);
+  renderGoals(data.memory);
+  renderBody(data.body);
+  renderPatterns(data.cross);
+  $("gymList").addEventListener("click", (e) => { const b = e.target.closest("[data-exercise]"); if (b) openExercise(b.dataset.exercise); });
   renderWeek(data);
   renderPlan(data);
   renderPlanChanges(data.planChanges ?? []);

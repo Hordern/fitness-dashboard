@@ -4,7 +4,7 @@
 // workout. The lifting equivalent of run-analysis.js.
 
 import { query } from "../db.js";
-import { analyseSession, getLiftingPlan, joinParts } from "./analysis.js";
+import { analyseSession, classify, getLiftingPlan, joinParts } from "./analysis.js";
 
 const TZ = process.env.TZ ?? "Australia/Melbourne";
 const r1 = (n) => (n == null || Number.isNaN(n) ? null : Math.round(n * 10) / 10);
@@ -15,7 +15,7 @@ const e1rm = (kg, reps) => (kg > 0 && reps > 0 && reps <= 12 ? r1(kg * (1 + reps
 const working = (ex) => (ex.sets ?? []).filter((s) => s.type !== "warm-up" && s.type !== "drop" && s.reps > 0);
 const drops = (ex) => (ex.sets ?? []).filter((s) => s.type === "drop" && s.reps > 0);
 
-function exerciseDetail(ex) {
+export function exerciseDetail(ex) {
   const sets = ex.sets ?? [];
   const work = working(ex);
   const top = work.length ? Math.max(...work.map((s) => s.weight_kg ?? 0)) : null;
@@ -111,3 +111,59 @@ export async function liftSessionsBetween(from, to) {
   const plan = await getLiftingPlan();
   return Promise.all(joinParts(rows, plan).reverse().map((w) => liftSessionDetail(w, { plan })));
 }
+
+// ---------- Exercise drill-down (Gym) ----------
+// Every workout an exercise was done in over the last year, newest first:
+// working sets, drop sets apart, top weight, estimated 1RM (Epley, sets of 12
+// reps or fewer), volume, rep drop-off at the top weight and average rest.
+// Plateaus are judged within the same plan session (A with A), see plateau().
+
+const avg = (xs) => (xs.length ? Math.round(xs.reduce((a, x) => a + x, 0) / xs.length) : null);
+
+export async function exerciseDrilldown(name) {
+  const plan = await getLiftingPlan();
+  const pes = (plan?.sessions ?? []).flatMap((ps) => ps.parts.flatMap((p) => p.exercises.map((e) => ({ ...e, session: ps.name }))))
+    .filter((e) => e.name.toLowerCase() === String(name).toLowerCase());
+  const names = [...new Set([name, ...pes.flatMap((e) => e.jefit ?? [])].map((n) => n.toLowerCase()))];
+  const rows = await query(`select id, date::text, name, exercises, raw, plan_check from gym_sessions where date >= current_date - 365 order by date, id`);
+  const workouts = joinParts(rows, plan ?? { sessions: [] });
+  const history = [];
+  for (const w of [...workouts].sort((a, b) => b.parts.at(-1).date.localeCompare(a.parts.at(-1).date))) { // newest first
+    const ex = w.exercises.find((e) => names.includes(e.name.toLowerCase()));
+    if (!ex || !working(ex).length) continue;
+    const d = exerciseDetail(ex);
+    const rests = d.sets.filter((s, i) => s.kind === "work" && i > 0 && s.rest_s != null && s.rest_s < 900).map((s) => s.rest_s);
+    const frozen = w.parts.at(-1).plan_check?.exercises?.find((e) => e.exercise.toLowerCase() === String(name).toLowerCase());
+    history.push({
+      date: w.parts.at(-1).date, session: plan ? classify(w, plan)?.session.name ?? null : null,
+      sets: working(ex).map((s) => `${s.weight_kg || "BW"}×${s.reps}`).join(", "),
+      drops: drops(ex).map((s) => `${s.weight_kg || "BW"}×${s.reps}`).join(", ") || null,
+      top_kg: d.top_kg, reps_at_top: Math.max(...working(ex).filter((x) => (x.weight_kg ?? 0) === d.top_kg).map((x) => x.reps)), best_e1rm_kg: d.best_e1rm_kg, volume_kg: d.volume_kg, rep_dropoff: d.rep_dropoff, avg_rest_s: avg(rests),
+      status: frozen?.status ?? null,
+    });
+  }
+  return {
+    exercise: name,
+    prescriptions: pes.map((e) => ({ session: e.session, load_kg: e.load_kg ?? null, sets: e.sets_min === e.sets_max ? e.sets_max : `${e.sets_min}–${e.sets_max}`, reps: `${e.reps_min}–${e.reps_max}`, step_kg: e.step_kg ?? null })),
+    method: "Estimated 1RM uses the Epley formula (weight × (1 + reps/30)) on working sets of 12 reps or fewer; warm-ups and drop sets are excluded. Rest is the time between logged sets.",
+    plateaus: [...new Set(history.map((h) => h.session).filter(Boolean))].map((s) => plateau(history.filter((h) => h.session === s), s)).filter(Boolean),
+    history,
+  };
+}
+
+// A possible plateau: the last `n` workouts of the same plan session span at
+// least `minDays` and none beat the best before them on top weight or reps at
+// that weight. A candidate to look at, not a verdict (v2 spec: three weeks is a
+// candidate threshold, not a rule).
+export function plateau(rows, session, { n = 3, minDays = 21 } = {}) {
+  if (rows.length < n + 1) return null;
+  const recent = rows.slice(0, n), earlier = rows.slice(n);
+  const span = (Date.parse(recent[0].date) - Date.parse(recent.at(-1).date)) / 86_400_000;
+  if (span < minDays) return null;
+  const score = (h) => [h.top_kg ?? 0, h.reps_at_top ?? 0];
+  const better = (a, b) => a[0] > b[0] || (a[0] === b[0] && a[1] > b[1]);
+  const best = earlier.map(score).reduce((m, x) => (better(x, m) ? x : m), [0, 0]);
+  if (recent.some((h) => better(score(h), best))) return null;
+  return { session, workouts: n, since: recent.at(-1).date, best_before: `${best[0]} kg × ${best[1]}`, text: `${session}: no gain in top weight or reps at it over the last ${n} workouts (${Math.round(span)} days).` };
+}
+

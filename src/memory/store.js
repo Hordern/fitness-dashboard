@@ -16,7 +16,7 @@ export const KINDS = ["goal", "constraint", "observation", "preference", "decisi
 export const AREAS = ["all", "running", "lifting", "health"];
 const MAX_TEXT = 500;
 
-const COLUMNS = `id, kind, text, applies_to, source, confirmed_at, review_on::text, created_at`;
+const COLUMNS = `id, kind, text, applies_to, source, confirmed_at, review_on::text, created_at, target, baseline, success_criteria`;
 
 // Active entries for an area (its own plus "all"), or every active entry.
 export async function activeMemory(area) {
@@ -38,7 +38,8 @@ export function memoryPrompt(rows) {
       !m.confirmed_at && "suggested by a coach, not confirmed by Daniel",
       m.review_on && (m.review_on <= today ? `review was due ${m.review_on}` : `review ${m.review_on}`),
     ].filter(Boolean);
-    return `- ${m.kind} (${m.applies_to}): ${m.text}${notes.length ? ` [${notes.join("; ")}]` : ""}`;
+    const measures = [m.target && `target: ${m.target}`, m.baseline && `baseline: ${m.baseline}`, m.success_criteria && `success: ${m.success_criteria}`].filter(Boolean);
+    return `- ${m.kind} (${m.applies_to}): ${m.text}${measures.length ? ` (${measures.join("; ")})` : ""}${notes.length ? ` [${notes.join("; ")}]` : ""}`;
   });
   return "# Shared memory\n\nWhat Daniel wants every coach to keep in mind. Respect his preferences, constraints and decisions; " +
     "don't contradict a decision without saying why it might need revisiting.\n\n" + lines.join("\n");
@@ -72,6 +73,16 @@ export async function addMemory(entry, { source, confirmed = false, replaces = n
 export async function confirmMemory(id) {
   const [row] = await query(`update coach_memory set confirmed_at = coalesce(confirmed_at, now()) where id = $1 and retired_at is null returning ${COLUMNS}`, [id]);
   if (!row) throw new Error("No such active entry");
+  return row;
+}
+
+// A goal's measurable parts, set by Daniel. Empty strings clear them.
+export async function updateGoal(id, { target, baseline, success_criteria }) {
+  const v = (x) => (x == null ? null : String(x).trim().slice(0, 200) || null);
+  const [row] = await query(
+    `update coach_memory set target = $2, baseline = $3, success_criteria = $4 where id = $1 and kind = 'goal' and retired_at is null returning ${COLUMNS}`,
+    [id, v(target), v(baseline), v(success_criteria)]);
+  if (!row) throw new Error("No such active goal");
   return row;
 }
 

@@ -6,7 +6,7 @@
 // double progression. The nightly coach adds a comment on top.
 
 import { getSetting, query } from "../db.js";
-import { muscleOf } from "./muscles.js";
+import { SECONDARY_WEIGHT, muscleOf, secondaryOf } from "./muscles.js";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const weekday = (iso) => WEEKDAYS[new Date(iso + "T00:00:00Z").getUTCDay()];
@@ -321,10 +321,11 @@ export function weekVolume(plan, workouts, today) {
   const nameOf = (je) => all.find((pe) => matches(pe, je.name))?.name ?? je.name;
   const rows = new Map();
   const add = (muscle, field, n) => {
-    const r = rows.get(muscle) ?? { muscle, done: 0, planned: 0 };
+    const r = rows.get(muscle) ?? { muscle, done: 0, planned: 0, done_secondary: 0, planned_secondary: 0 };
     r[field] += n;
     rows.set(muscle, r);
   };
+  const addSecondary = (name, field, sets) => { for (const m of secondaryOf(name)) add(m, field, sets * SECONDARY_WEIGHT); };
   const unmapped = new Set();
   const thisWeek = workouts.filter((w) => w.date >= monday && w.date <= today);
   for (const w of thisWeek) for (const je of w.exercises) {
@@ -333,16 +334,22 @@ export function weekVolume(plan, workouts, today) {
     const muscle = muscleOf(nameOf(je)) ?? muscleOf(je.name);
     if (!muscle) unmapped.add(je.name);
     add(muscle ?? "Other", "done", sets);
+    addSecondary(nameOf(je), "done_secondary", sets);
   }
   const doneNames = new Set(thisWeek.map((w) => classify(w, plan)?.session.name).filter(Boolean));
   const todayIdx = WEEK_ORDER.indexOf(WEEKDAYS[d.getUTCDay()]);
   const left = plan.sessions.filter((ps) => !doneNames.has(ps.name) && WEEK_ORDER.indexOf(ps.weekday) >= todayIdx);
-  for (const ps of left) for (const pe of planExercises(ps)) add(muscleOf(pe.name) ?? "Other", "planned", pe.sets_max ?? pe.sets ?? pe.sets_min ?? 0);
+  for (const ps of left) for (const pe of planExercises(ps)) {
+    const sets = pe.sets_max ?? pe.sets ?? pe.sets_min ?? 0;
+    add(muscleOf(pe.name) ?? "Other", "planned", sets);
+    addSecondary(pe.name, "planned_secondary", sets);
+  }
   return {
     from: monday,
     sessions_done: [...doneNames],
     sessions_left: left.map((ps) => `${ps.name} (${ps.weekday})`),
-    muscles: [...rows.values()].map((r) => ({ ...r, total: r.done + r.planned })).sort((a, b) => b.total - a.total),
+    secondary_weight: SECONDARY_WEIGHT,
+    muscles: [...rows.values()].map((r) => ({ ...r, total: r.done + r.planned })).sort((a, b) => b.total - a.total || b.done_secondary - a.done_secondary),
     unmapped: [...unmapped],
   };
 }

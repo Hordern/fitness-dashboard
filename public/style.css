@@ -393,3 +393,20 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 .evidence summary { cursor: pointer; }
 .evidence pre { white-space: pre-wrap; font-size: 11px; color: var(--muted); margin: 6px 0 0; }
 
+/* 14-day sparklines on the Fitness cards (real readings only) */
+.trend-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 11px; }
+.spark { display: block; overflow: visible; }
+.spark circle { cursor: default; }
+.spark-none { font-size: 11px; color: var(--muted); }
+.vol-sec { margin-left: 6px; font-size: 11px; color: var(--muted); }
+
+/* Goals, body composition, patterns, exercise drill-down */
+.goal { padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.body-row { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.body-row b { font-weight: 600; }
+.pattern { padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.pattern p { margin: 4px 0; }
+.linkish { background: none; border: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.linkish:hover, .linkish:focus-visible { text-decoration-color: var(--text); }
+.table-wrap { overflow-x: auto; }
+

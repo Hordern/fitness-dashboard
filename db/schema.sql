@@ -272,3 +272,9 @@ create table if not exists coach_actions (
   updated_at      timestamptz not null default now()
 );
 create index if not exists coach_actions_open_idx on coach_actions (status) where status not in ('closed', 'superseded', 'rejected');
+
+-- Goals in shared memory can carry a measurable target, the baseline it's
+-- judged from and what success looks like. Daniel sets these; nothing is assumed.
+alter table coach_memory add column if not exists target text;
+alter table coach_memory add column if not exists baseline text;
+alter table coach_memory add column if not exists success_criteria text;

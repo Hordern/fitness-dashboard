@@ -148,3 +148,12 @@ test("weekly sets: done since Monday, plus planned sessions still to come", () =
 test("weekly sets: Sunday belongs to the week that started the Monday before", () => {
   assert.equal(weekVolume(plan, history, "2026-12-06").from, "2026-11-30");
 });
+
+test("weekly sets: secondary muscles are counted separately, at the stated fraction", () => {
+  const wv = weekVolume(plan, history, "2026-12-02");
+  const chest = wv.muscles.find((m) => m.muscle === "Chest");
+  assert.equal(chest.done, 0); // nothing in the plan trains chest directly
+  assert.equal(chest.done_secondary, 3 * wv.secondary_weight); // close-grip bench, 3 working sets
+  assert.equal(wv.muscles.find((m) => m.muscle === "Triceps").done, 9); // direct count unchanged
+  assert.equal(wv.muscles.find((m) => m.muscle === "Side delts").done_secondary, 0); // no pressing credit for side delts
+});
