@@ -11,7 +11,8 @@
     "setup:python": "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt",
     "garmin:remap": "node scripts/garmin-remap.js",
     "recut": "node scripts/recut-to-spec.js",
-    "seed-lifting": "node scripts/seed-lifting-plan.js"
+    "seed-lifting": "node scripts/seed-lifting-plan.js",
+    "check:lifecycle": "node scripts/lifecycle-check.mjs"
   },
   "type": "module",
   "private": "true",

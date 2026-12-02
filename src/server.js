@@ -22,10 +22,11 @@ import { activeMemory, addMemory, confirmMemory, retireMemory, updateGoal } from
 import { bodyComposition } from "./insights/body.js";
 import { crossInsights } from "./insights/cross.js";
 import { GOAL_MEASURES, goalValue } from "./insights/goals.js";
+import { adminReport } from "./admin/report.js";
 import { exerciseDrilldown } from "./lifting/session-detail.js";
 import { judgeFinding, openFindings, runDiscovery } from "./discovery/findings.js";
 import { MEASURES, approveExperiment, createExperiment, listExperiments, stopExperiment } from "./discovery/experiments.js";
-import { skippable } from "./ai/runs.js";
+import { setBudget, skippable } from "./ai/runs.js";
 import { actionCentre, closeForMemory, confirmMemoryActions, decide } from "./actions/store.js";
 
 const app = express();
@@ -218,6 +219,8 @@ const handle = (fn) => async (req, res) => {
 };
 app.use("/api/coach", express.json(), requireAuth);
 app.get("/api/coach/chat", handle(() => latestOpenChat()));
+app.get("/api/coach/admin", handle(() => adminReport()));
+app.post("/api/coach/admin/budget", handle((req) => setBudget(req.body?.daily_usd)));
 app.post("/api/coach/chat", handle(() => startChat()));
 app.post("/api/coach/chat/:id/messages", handle((req) => sendMessage(Number(req.params.id), String(req.body.text ?? "").slice(0, 4000))));
 app.post("/api/coach/chat/:id/lock", handle((req) => lockIn(Number(req.params.id))));

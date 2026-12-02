@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Admin · Fitness</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<style>
+  .admin { max-width: 1040px; margin: 0 auto; padding: 0 16px 60px; }
+  .admin-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); }
+  .admin .card { margin: 0; }
+  .admin .stat { display: flex; gap: 22px; flex-wrap: wrap; margin: 4px 0 8px; }
+  .admin .stat b { display: block; font-size: 22px; font-weight: 600; }
+  .admin .bad { color: var(--bad); }
+  .budget-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
+  .budget-form input { width: 90px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+</style>
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"></div>
+<div class="admin">
+  <h2>Admin <span class="muted" style="font: 400 14px var(--sans, Inter)"> · <a href="/#coach">back to the dashboard</a></span></h2>
+  <p class="caption" id="adminStatus">Loading…</p>
+  <div class="admin-grid" id="adminGrid"></div>
+</div>
+<script>
+// Read-only view over the system's own records (src/admin/report.js). Needs the
+// same signed-in session as Coach; the only change it can make is the AI budget.
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const when = (t) => (t ? new Date(t).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "never");
+const usd = (v) => `US$${Number(v ?? 0).toFixed(2)}`;
+const table = (cols, rows) => rows.length
+  ? `<div class="table-scroll"><table class="weeks"><tr>${cols.map(([, h]) => `<th>${h}</th>`).join("")}</tr>${rows.map((r) => `<tr>${cols.map(([k, , f]) => `<td>${f ? f(r[k], r) : esc(r[k])}</td>`).join("")}</tr>`).join("")}</table></div>`
+  : `<p class="caption">None in this period.</p>`;
+const card = (label, color, body) => `<article class="card"><div class="card-head"><span class="label" style="--c: var(${color})">${label}</span></div>${body}</article>`;
+
+async function load() {
+  const res = await fetch("/api/coach/admin", { credentials: "same-origin" });
+  if (res.status === 401) { document.getElementById("adminStatus").innerHTML = `Sign in on the <a href="/#coach">Coach</a> tab first, then come back.`; return; }
+  const r = await res.json();
+  if (r.error) { document.getElementById("adminStatus").textContent = r.error; return; }
+  document.getElementById("adminStatus").textContent = `Last ${r.days} days, from the system's own records.`;
+  const ai = r.ai, b = ai.budget;
+  document.getElementById("adminGrid").innerHTML = [
+    card("Data pipelines", "--run", table([["source", "Source"], ["last_ok", "Last success", when], ["runs", "Runs"], ["failures", "Failed", (v) => v ? `<span class="bad">${v}</span>` : 0], ["avg_seconds", "Avg time", (v) => v != null ? `${v}s` : "–"]], r.pipelines.sources)
+      + (r.pipelines.recent_failures.length ? `<p class="caption">Recent failures</p>` + table([["started_at", "When", when], ["source", "Source"], ["message", "Message"]], r.pipelines.recent_failures) : "")),
+    card("AI cost and budget", "--coach", `<div class="stat"><span><b>${usd(b.spent_today)}</b><span class="muted">today</span></span><span><b>${usd(b.daily_usd)}</b><span class="muted">daily budget</span></span><span><b>${usd(ai.total_usd)}</b><span class="muted">last ${ai.days} days</span></span></div>
+      <form class="budget-form" id="budgetForm">Daily budget US$ <input name="daily_usd" type="number" min="0" max="20" step="0.05" value="${esc(b.daily_usd)}"><button class="btn small">Save</button><span class="muted" id="budgetMsg"></span></form>
+      <p class="caption">Once today's spend reaches the budget, scheduled extras (nightly note, gym review, morning reading, discovery) are skipped and the skip is recorded. Ask, planning chats and the deterministic checks always run. Costs are estimates from token counts; the Anthropic console is the bill.</p>`),
+    card("AI workflows", "--coach", table([["workflow", "Workflow"], ["models", "Model", (v) => esc(String(v ?? "").replace(/claude-|-\d{8}/g, ""))], ["calls", "Calls"], ["errors", "Errors", (v) => v ? `<span class="bad">${v}</span>` : 0], ["skipped", "Skipped"], ["avg_ms", "Avg time", (v) => v ? `${(v / 1000).toFixed(1)}s` : "–"], ["cost_usd", "Cost", usd]], ai.by_workflow)
+      + (ai.recent_problems.length ? `<p class="caption">Recent errors and skips</p>` + table([["at", "When", when], ["workflow", "Workflow"], ["status", "Status"], ["note", "Reason"]], ai.recent_problems) : "")),
+    card("Rules engine", "--gym", `<div class="stat"><span><b>${r.rules.frozen_checks.frozen} / ${r.rules.frozen_checks.workouts}</b><span class="muted">workouts with a frozen check</span></span><span><b>${r.rules.frozen_checks.with_version}</b><span class="muted">with the plan version (recorded from 2 Dec)</span></span></div>`
+      + table([["author", "Who"], ["action", "Change"], ["n", "Count"], ["last", "Last", when]], r.rules.plan_changes) + `<p class="caption">${esc(r.rules.not_recorded)}</p>`),
+    card("Memory and decisions", "--hrv", `<div class="stat">${["active", "confirmed", "unconfirmed", "corrected", "retired"].map((k) => `<span><b>${r.decisions.memory[k]}</b><span class="muted">${k}</span></span>`).join("")}</div>`
+      + table([["type", "Action"], ["status", "Status"], ["n", "Count"]], r.decisions.actions)),
+    card("Evaluation", "--ready", `<p class="caption">Outcomes of load changes</p>` + table([["outcome", "Outcome"], ["n", "Count"]], r.evaluation.outcomes)
+      + `<p class="caption">Discovery findings</p>` + table([["status", "Status"], ["n", "Count"]], r.evaluation.findings)
+      + `<p class="caption">Experiments</p>` + table([["status", "Status"], ["n", "Count"]], r.evaluation.experiments)
+      + `<p class="caption">${esc(r.evaluation.tests)}</p>`),
+  ].join("");
+  document.getElementById("budgetForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = document.getElementById("budgetMsg");
+    const res = await fetch("/api/coach/admin/budget", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ daily_usd: new FormData(e.target).get("daily_usd") }) });
+    const out = await res.json();
+    msg.textContent = out.error ?? `Saved: ${usd(out.daily_usd)} a day`;
+  };
+}
+load();
+</script>
+</body>
+</html>

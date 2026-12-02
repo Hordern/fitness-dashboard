@@ -9,7 +9,7 @@
 //     himself (Ask, planning chat) always run; deterministic checks never
 //     depend on this.
 
-import { getSetting, query } from "../db.js";
+import { getSetting, query, setSetting } from "../db.js";
 
 // USD per million tokens, from Anthropic's published prices (Dec 2026).
 // Haiku's rate is for prompts of 100K tokens or fewer. Cache writes are the
@@ -36,6 +36,14 @@ export async function budgetStatus() {
   const [{ spent }] = await query(
     `select coalesce(sum(cost_usd), 0)::float as spent from ai_runs where (at at time zone $1)::date = (now() at time zone $1)::date`, [TZ]);
   return { ...budget, spent_today: Math.round(spent * 10000) / 10000, reached: spent >= budget.daily_usd };
+}
+
+// Daniel sets the daily budget in the admin view. Deterministic checks never depend on it.
+export async function setBudget(daily_usd) {
+  const v = Number(daily_usd);
+  if (!Number.isFinite(v) || v < 0 || v > 20) throw new Error("Daily budget must be between US$0 and US$20");
+  await setSetting("ai_budget", { daily_usd: Math.round(v * 100) / 100 });
+  return budgetStatus();
 }
 
 const record = (row) => query(
