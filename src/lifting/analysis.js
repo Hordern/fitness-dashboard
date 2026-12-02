@@ -55,6 +55,22 @@ export function classify(session, plan) {
   return best;
 }
 
+// The next target as numbers: at `load` (null = bodyweight), each prescribed set
+// one rep more than the comparable set last time, capped at the top of the range;
+// a set not done last time aims for the set before's target (or the bottom of the
+// range). "62.5 kg × 4: 12, 12, 12, 12 (last 13, 12, 11)".
+function repTarget(pe, sets, n, load) {
+  const comparable = load == null ? sets : sets.filter((x) => Math.abs(x.weight - load) <= load * LOAD_TOLERANCE);
+  const targets = [];
+  for (let i = 0; i < n; i++) {
+    const before = comparable.at(i)?.reps;
+    targets.push(before == null ? targets.at(-1) ?? pe.reps_min : Math.min(pe.reps_max, before + 1));
+  }
+  const prefix = load == null ? `${n} sets` : `${load} kg × ${n}`;
+  if (!comparable.length) return `${prefix} × ${pe.reps_min}+`;
+  return `${prefix}: ${targets.join(", ")} (last ${comparable.map((x) => x.reps).join(", ")})`;
+}
+
 // One exercise against its prescription: load, sets, reps in range, progress
 // since the last time this plan session was done (`last`: { date, exercise or null }),
 // and the next target (double progression: when every prescribed set reaches the
@@ -100,13 +116,20 @@ function compareExercise(pe, je, last) {
 
   // Working above the prescribed load means the plan is behind: beat the reps at the heavier weight.
   const heavier = pe.load_kg && top > pe.load_kg * (1 + LOAD_TOLERANCE);
+  const nSets = pe.sets_max ?? pe.sets ?? setsDone;
   const next = !pe.load_kg
-    ? { load_kg: null, text: allAtTop ? "add load or reps" : `aim for ${pe.reps_max} reps on every set` }
+    ? { load_kg: null, text: allAtTop ? "add load or reps" : repTarget(pe, sets, nSets, null) }
     : allAtTop
-      ? { load_kg: r1(pe.load_kg + (pe.step_kg ?? 2.5)), text: `${r1(pe.load_kg + (pe.step_kg ?? 2.5))} kg next time` }
+      ? { load_kg: r1(pe.load_kg + (pe.step_kg ?? 2.5)), text: `${r1(pe.load_kg + (pe.step_kg ?? 2.5))} kg × ${nSets} × ${pe.reps_min}+ (earned: every set at the top of the range)` }
       : heavier
-        ? { load_kg: pe.load_kg, text: `stay at ${top} kg, beat the reps (plan says ${pe.load_kg} kg)` }
-        : { load_kg: pe.load_kg, text: `stay at ${pe.load_kg} kg, beat the reps` };
+        ? { load_kg: pe.load_kg, text: `${repTarget(pe, sets, nSets, top)} (plan says ${pe.load_kg} kg)` }
+        : { load_kg: pe.load_kg, text: repTarget(pe, sets, nSets, pe.load_kg) };
+  // The prescribed load not attempted this time or last time: ask, don't repeat the same target.
+  const prevTopKg = previous ? Math.max(0, ...workingSets(previous).map((x) => x.weight)) : null;
+  if (status === "under_load" && prevTopKg != null && prevTopKg < pe.load_kg * (1 - LOAD_TOLERANCE)) {
+    const used = top === prevTopKg ? `${top} kg both times` : `${top} and ${prevTopKg} kg`;
+    next.clarify = `The plan says ${pe.load_kg} kg, but this time and on ${fmtDate(last.date)} you used ${used}. Keep ${pe.load_kg} kg as the target, or change the plan?`;
+  }
   const drops = dropSets(je);
 
   return {
@@ -227,6 +250,8 @@ export function analyseSession(session, plan, history) {
   const missing = exs.filter((pe) => !session.exercises.some((je) => matches(pe, je.name))).map((pe) => ({ exercise: pe.name, part: pe.part }));
   return {
     date: session.date, jefit_name: session.name, plan_session: cls.session.name, planned_weekday: cls.session.weekday,
+    // Which version of the plan this was compared with (frozen checks keep it).
+    plan_version: plan.updated_at ?? null,
     exercises, missing, extra,
     summary: summarise(exercises),
     totals: sessionTotals(session, lastSession),
@@ -253,7 +278,33 @@ export async function recentLifting(days = 14) {
     // Totals are facts about the sets, so they're always worked out fresh.
     totals: { ...analyseSession(w, plan, history).totals, minutes: minutes(w) },
   }));
-  return { plan, sessions, week_volume: weekVolume(plan, history, localToday()) };
+  // A workout's state, and whether its "next time" targets still stand: a later
+  // workout of the same plan session supersedes them (they're kept, marked).
+  const today = localToday();
+  for (const s of sessions) {
+    const later = sessions.find((x) => x.plan_session && x.plan_session === s.plan_session && x.date > s.date);
+    if (later) s.superseded_by = later.date;
+    s.state = workoutState(s, today);
+  }
+  // The latest workout of each plan session sets the targets for the next one.
+  // A frozen check keeps its results as they were, but "next time" looks ahead,
+  // so it's worked out against the current plan (which may have moved on since).
+  for (const s of sessions.filter((x) => x.frozen && !x.superseded_by)) {
+    const w = history.find((x) => x.id === s.id);
+    const live = w && analyseSession(w, plan, history);
+    for (const e of s.exercises) {
+      const now = live?.exercises.find((x) => x.exercise === e.exercise);
+      if (now) e.next = now.next;
+    }
+  }
+  return { plan, sessions, week_volume: weekVolume(plan, history, today) };
+}
+
+// complete: every planned exercise done · in_progress: some missing, still today
+// (a part 2 may follow) · partial: some missing, the day is over.
+export function workoutState(check, today) {
+  if (!check.missing?.length) return "complete";
+  return check.date === today ? "in_progress" : "partial";
 }
 
 const localToday = () => new Date().toLocaleDateString("en-CA", { timeZone: process.env.TZ ?? "Australia/Melbourne" });
@@ -303,8 +354,12 @@ export function weekAdherence(plan, sessions, today) {
     const done = sessions.filter((s) => s.date >= monday && s.plan_session === ps.name);
     const exercisesDone = new Set(done.flatMap((s) => s.exercises.map((e) => e.exercise)));
     const total = planExercises(ps).length;
-    return { session: ps.name, weekday: ps.weekday, dates: done.map((s) => s.date), exercises_done: exercisesDone.size, exercises_total: total,
-      state: exercisesDone.size >= total ? "done" : exercisesDone.size ? "partial" : "not_yet" };
+    // The plan session's date this week, to tell "missed" (day gone, nothing done) from "not yet".
+    const planned = new Date(Date.parse(monday) + WEEK_ORDER.indexOf(ps.weekday) * 86_400_000).toISOString().slice(0, 10);
+    const state = exercisesDone.size >= total ? "done"
+      : exercisesDone.size ? (done.some((s) => s.date === today) ? "in_progress" : "partial")
+      : planned < today ? "missed" : "not_yet";
+    return { session: ps.name, weekday: ps.weekday, date: planned, dates: done.map((s) => s.date), exercises_done: exercisesDone.size, exercises_total: total, state };
   });
 }
 

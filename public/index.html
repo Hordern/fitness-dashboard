@@ -87,13 +87,23 @@
 
     <section id="gym">
       <h2>Gym</h2>
-      <!-- Collapsed by default: a routine day can have 20+ exercises. -->
-      <details class="card collapsible" id="gymPlanCard">
-        <summary class="card-head" id="gymPlanHead"></summary>
-        <div class="collapsible-body" id="gymPlan"></div>
+      <!-- The lifting plan (six A/B sessions) is the one current plan, with its change history. -->
+      <details class="card collapsible">
+        <summary class="card-head">
+          <span class="label" style="--c: var(--gym)">Lifting plan · current</span>
+          <span class="when" id="liftingWhen">plan, block, targets <span class="chev">›</span></span>
+        </summary>
+        <div class="collapsible-body" id="liftingPlan">
+          <div class="empty">No lifting plan yet.</div>
+        </div>
       </details>
       <div class="card" id="weekVolume" hidden></div>
       <div class="card" id="gymList"></div>
+      <!-- JEFIT's own routine from before the lifting plan: reference only, not used for any check. -->
+      <details class="card collapsible legacy" id="gymPlanCard">
+        <summary class="card-head" id="gymPlanHead"></summary>
+        <div class="collapsible-body" id="gymPlan"></div>
+      </details>
     </section>
 
     <section id="trends">
@@ -160,15 +170,6 @@
         </form>
       </div>
 
-      <details class="card collapsible">
-        <summary class="card-head">
-          <span class="label" style="--c: var(--gym)">Lifting plan</span>
-          <span class="when" id="liftingWhen">plan, block, targets <span class="chev">›</span></span>
-        </summary>
-        <div class="collapsible-body" id="liftingPlan">
-          <div class="empty">No lifting plan yet.</div>
-        </div>
-      </details>
     </section>
 
     <!-- Ask: chat with the running coach, the lifting coach or the Dr about

@@ -8,7 +8,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import * as z from "zod";
 import { getSetting, query } from "../db.js";
-import { getLiftingPlan, joinParts, weekVolume } from "./analysis.js";
+import { getLiftingPlan, joinParts, weekVolume, workoutState } from "./analysis.js";
 import { liftSessionDetail } from "./session-detail.js";
 
 const MODEL = process.env.CLAUDE_MODEL ?? "claude-opus-5-5";
@@ -29,13 +29,18 @@ How to write it:
 - Format: a short opening paragraph, then at most four '- ' bullets, each starting with a **bold** lift or muscle. No headings, no tables.
 - Facts come only from the JSON. Working sets exclude warm-ups and drop sets. If something is missing, leave it out rather than guess.`;
 
-// Workouts checked against the plan whose parts haven't all been reviewed (last 3 days).
-export async function liftingToReview(plan) {
+// Workouts checked against the plan whose parts haven't all been reviewed (last 3
+// days). A workout still missing exercises on its own day waits a day: a part 2
+// may follow, and the review should see the whole workout.
+export async function liftingToReview(plan, today = localToday()) {
   const rows = await query(`select id, date::text, name, exercises, raw, plan_check, coach_comment from gym_sessions where date >= current_date - 10`);
-  const since = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
+  const since = new Date(Date.parse(today) - 3 * 86_400_000).toISOString().slice(0, 10);
   return joinParts(rows, plan).reverse()
-    .filter((w) => w.parts.every((p) => p.plan_check) && w.parts.some((p) => !p.coach_comment) && w.parts.at(-1).date >= since);
+    .filter((w) => w.parts.every((p) => p.plan_check) && w.parts.some((p) => !p.coach_comment) && w.parts.at(-1).date >= since)
+    .filter((w) => workoutState(w.parts.at(-1).plan_check, today) !== "in_progress");
 }
+
+const localToday = () => new Date().toLocaleDateString("en-CA", { timeZone: process.env.TZ ?? "Australia/Melbourne" });
 
 async function contextFor(w, plan) {
   const history = joinParts(await query(`select id, date::text, name, exercises, raw from gym_sessions where date >= $1::date - 120 and date <= $1`, [w.parts.at(-1).date]), plan);

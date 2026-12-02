@@ -214,3 +214,10 @@ create table if not exists daily_readings (
   model      text,
   created_at timestamptz not null default now()
 );
+
+-- A running block can be paused (e.g. for an injury): from that date nothing is
+-- scored as missed and no new plan is asked for until it's resumed. The pause
+-- never ends by itself; pause_review is the date to look at it again.
+alter table training_blocks add column if not exists paused_at date;
+alter table training_blocks add column if not exists pause_reason text;
+alter table training_blocks add column if not exists pause_review date;

@@ -13,13 +13,15 @@ const addDays = (iso, n) => new Date(Date.parse(iso) + n * 86_400_000).toISOStri
 
 // Planned runs in the block up to (not including) `today`, and whether each was
 // done in full: missed = no run that day; cut short = under 75% of planned time.
+// Days from a running pause on don't count (store.pauseRunning).
 export async function sessionCompletion(block, today) {
+  const until = block.paused_at && block.paused_at < today ? block.paused_at : today;
   const rows = await query(
     `select d.date::text, d.planned_min, d.planned_km,
             (select sum(duration_s) / 60 from activities a where a.plan_date = d.date) as run_min
      from plan_days d where d.date >= $1 and d.date < $2 and (d.planned_min > 0 or d.planned_km > 0) and coalesce(d.session, '') <> 'cross'
      order by d.date`,
-    [block.start, today],
+    [block.start, until],
   );
   return rows.map((r) => {
     const ran = r.run_min != null;

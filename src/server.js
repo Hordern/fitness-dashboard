@@ -5,7 +5,7 @@ import { authorizeUrl, completeAuthorization, RECONNECT_FLAG, TOKEN_KEY as WITHI
 import { SIGN_IN_FLAG } from "./sources/garmin.js";
 import { blockReview } from "./block.js";
 import { mountMcp } from "./mcp.js";
-import { activeBlock, recentChanges } from "./plan/store.js";
+import { activeBlock, pauseRunning, recentChanges, resumeRunning } from "./plan/store.js";
 import { blockStatus } from "./plan/status.js";
 import { latestOpenChat, lockIn, sendMessage, startChat } from "./coach/planning-chat.js";
 import { recentCheckins, saveCheckin } from "./coach/checkins.js";
@@ -53,6 +53,9 @@ async function alerts() {
   if (status?.new_plan_due) {
     list.push({ title: "Time to plan the next block", detail: status.reason, action: { id: "planNextBlock", text: "Plan next block with the coach" } });
   }
+  if (status?.review_due) {
+    list.push({ title: "Time to review the running pause", detail: status.reason, action: { id: "planNextBlock", text: "Talk it through with the coach" } });
+  }
 
   // Withings: the developer-app variables come first, then the one-click OAuth connect.
   if (!process.env.WITHINGS_CLIENT_ID) {
@@ -99,7 +102,7 @@ app.get("/api/dashboard", async (_req, res, next) => {
       query(`select * from health_daily where date > current_date - $1::int order by date`, [maxHistoryDays]),
       // Full history (about a reading a day, so ~1,000 rows); the page picks the range to show.
       query(`select measured_at, weight_kg, fat_ratio, muscle_kg from weights order by measured_at`),
-      query(`select date, distance_km, avg_hr from activities where is_run and date > current_date - $1::int order by start_local`, [maxHistoryDays]),
+      query(`select date, distance_km, avg_hr, duration_s from activities where is_run and date > current_date - $1::int order by start_local`, [maxHistoryDays]),
       query(`select date, start_local, type, name, distance_km, duration_s, avg_hr, max_hr, training_effect_label
              from activities where date > current_date - 10 order by start_local desc`),
       query(`select date, name, exercises from gym_sessions where date > current_date - 14 order by date desc`),
@@ -206,6 +209,12 @@ app.post("/api/ask/:topic", requireAuth, express.json({ limit: "12mb" }), handle
   text: String(req.body.text ?? "").slice(0, 8000), images: Array.isArray(req.body.images) ? req.body.images : [],
 })));
 app.post("/api/ask/:topic/close", requireAuth, handle((req) => closeChat(req.params.topic)));
+// Pause or resume running on the active block (logged in the plan change log).
+app.post("/api/coach/running/pause", handle((req) => {
+  const { from = localDate(), reason, review } = req.body ?? {};
+  return pauseRunning({ from, reason: String(reason ?? "").trim().slice(0, 300), review: review || null }, { author: "Daniel (dashboard)", reason: "Paused running" });
+}));
+app.post("/api/coach/running/resume", handle(() => resumeRunning({ author: "Daniel (dashboard)", reason: "Resumed running" })));
 app.post("/api/coach/checkin", handle((req) => {
   const { date = localDate(), pain_during, pain_next_morning, rpe, note } = req.body ?? {};
   const num = (v) => (v === "" || v == null ? undefined : Number(v));
@@ -233,7 +242,10 @@ async function liftingSummary() {
   const { plan, sessions, week_volume } = await recentLifting(14);
   if (!plan?.sessions) return null;
   const today = localDate();
-  return { plan, block: await liftingBlock(plan, today), week: weekAdherence(plan, sessions, today), week_volume, sessions };
+  // The plan's change history: every prescription change, by whom and why.
+  const changes = await query(`select at, author, action, target, before, after, reason from plan_changes
+                               where action in ('update_lift', 'set_lifting_plan') order by at desc limit 30`);
+  return { plan, block: await liftingBlock(plan, today), week: weekAdherence(plan, sessions, today), week_volume, sessions, changes };
 }
 
 // The active block's label ("Base block 1 · Week 1 of 3 · Build") and minutes

@@ -275,8 +275,37 @@ export async function updateLiftingExercise(sessionName, exerciseName, patch, me
 
 export async function activeBlock() {
   const [block] = await query(
-    `select name, block_type, start_date::text as start, end_date::text as "end", summary, rules, success, review, review_at from training_blocks where active`);
+    `select name, block_type, start_date::text as start, end_date::text as "end", summary, rules, success, review, review_at,
+            paused_at::text, pause_reason, pause_review::text from training_blocks where active`);
   return block ?? null;
+}
+
+// Pause running on the active block (e.g. waiting for a knee to settle): from
+// `from` nothing is scored as missed and no new plan is asked for. It stays
+// paused until resumed; `review` is only the date to look at it again.
+export async function pauseRunning({ from, reason, review = null }, meta) {
+  requireMeta(meta);
+  if (!from || !reason) throw new Error("A pause needs a start date and a reason");
+  return transaction(async (client) => {
+    const [block] = (await client.query(`select name, paused_at::text, pause_reason, pause_review::text from training_blocks where active for update`)).rows;
+    if (!block) throw new Error("No active running block to pause");
+    await client.query(`update training_blocks set paused_at = $2, pause_reason = $3, pause_review = $4 where name = $1`, [block.name, from, reason, review]);
+    const before = { paused_at: block.paused_at, pause_reason: block.pause_reason, pause_review: block.pause_review };
+    const after = { paused_at: from, pause_reason: reason, pause_review: review };
+    await logChange(client, meta, "pause_running", block.name, before, after);
+    return { name: block.name, ...after };
+  });
+}
+
+export async function resumeRunning(meta) {
+  requireMeta(meta);
+  return transaction(async (client) => {
+    const [block] = (await client.query(`select name, paused_at::text, pause_reason, pause_review::text from training_blocks where active for update`)).rows;
+    if (!block?.paused_at) throw new Error("Running isn't paused");
+    await client.query(`update training_blocks set paused_at = null, pause_reason = null, pause_review = null where name = $1`, [block.name]);
+    await logChange(client, meta, "resume_running", block.name, { paused_at: block.paused_at, pause_reason: block.pause_reason, pause_review: block.pause_review }, { paused_at: null });
+    return { name: block.name };
+  });
 }
 
 export async function recentChanges(limit = 20) {

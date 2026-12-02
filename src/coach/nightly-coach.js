@@ -18,7 +18,7 @@ const MODEL = process.env.CLAUDE_MODEL ?? "claude-opus-5-5";
 const AUTHOR = "nightly-coach";
 
 const Output = z.object({
-  note: z.string().describe("Today's coaching note for the dashboard, markdown, under 250 words. If active_block.review exists, explain it."),
+  note: z.string().describe("Today's coaching note for the dashboard, markdown, under 250 words. The first line is a one-sentence summary on its own (no heading, no bold): it's all that shows until the note is opened. Then the detail. If active_block.review exists, explain it. If running is paused (active_block.paused_at), don't treat planned runs as missed."),
   run_reviews: z.array(z.object({
     date: z.string().describe("YYYY-MM-DD of a past plan day listed in reviewable_days"),
     status: z.enum(["done", "flag", "missed"]).describe("done = as planned; flag = happened but needs attention (over distance, HR well over guide…); missed = didn't happen"),
@@ -27,6 +27,8 @@ const Output = z.object({
 });
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: process.env.TZ ?? "Australia/Melbourne" });
+
+const withoutPausedDays = (block, days) => days.filter((d) => !(block?.paused_at && d.date >= block.paused_at && !d.run_done_on));
 
 async function context(day) {
   const since = "current_date - 42";
@@ -40,7 +42,8 @@ async function context(day) {
     plan_this_week_and_next: await query(`select date::text, gym, run_type, planned_km, hr_guide, shoe, status, notes from plan_days where date between current_date - 7 and current_date + 14 order by date`),
     // Run days nobody has reviewed yet: past days, plus today once a run is logged.
     // Days someone already commented on are left alone.
-    reviewable_days: await query(`select date::text, run_type, planned_km, (select a.date::text from activities a where a.plan_date = plan_days.date order by a.start_local limit 1) as run_done_on from plan_days where (date < $1 or (date = $1 and exists (select 1 from activities a where a.plan_date = plan_days.date))) and date >= current_date - 7 and planned_km > 0 and status = 'upcoming' order by date`, [day]),
+    // Days inside a running pause aren't reviewed as missed (a run done anyway still is).
+    reviewable_days: withoutPausedDays(await activeBlock(), await query(`select date::text, run_type, planned_km, (select a.date::text from activities a where a.plan_date = plan_days.date order by a.start_local limit 1) as run_done_on from plan_days where (date < $1 or (date = $1 and exists (select 1 from activities a where a.plan_date = plan_days.date))) and date >= current_date - 7 and planned_km > 0 and status = 'upcoming' order by date`, [day])),
     recent_plan_changes: await recentChanges(10),
     activities: await query(`select start_local::text, type, name, distance_km, duration_s, avg_hr, max_hr, elevation_gain_m, training_effect_label
                              from activities where date >= ${since} order by start_local`),

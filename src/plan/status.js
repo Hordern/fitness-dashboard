@@ -2,6 +2,7 @@
 // a block week is over it counts as "stalled" if fewer than half its planned runs
 // were done. Two stalled weeks in a row, or reaching the block's end date, means
 // a new plan is due — made with Daniel in the planning chat, never automatically.
+// A paused block (store.pauseRunning) is none of these until it's resumed.
 
 import { query } from "../db.js";
 
@@ -20,6 +21,11 @@ export async function blockStatus(block, today) {
     [block.name],
   );
 
+  return blockState(block, weeks, today);
+}
+
+// The state from the block and its weeks (planned and done runs per week); no database.
+export function blockState(block, weeks, today) {
   const rows = weeks.map((w) => {
     const planned = Number(w.planned), done = Number(w.done);
     const complete = w.end < today;
@@ -34,6 +40,12 @@ export async function blockStatus(block, today) {
   }
 
   let state = "on_track", reason = null;
+  if (block.paused_at && block.paused_at <= today) {
+    // Paused on purpose: not stalled, not overdue, no new plan asked for until resumed.
+    state = "paused";
+    reason = `Running paused since ${block.paused_at}: ${block.pause_reason}.` + (block.pause_review ? ` Review on ${block.pause_review}.` : "");
+    return { state, reason, stalled_streak: 0, new_plan_due: false, review_due: !!block.pause_review && block.pause_review <= today, weeks: rows };
+  }
   if (today > block.end) {
     state = "ended";
     reason = `${block.name} finished on ${block.end}.`;

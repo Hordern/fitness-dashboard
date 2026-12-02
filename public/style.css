@@ -360,3 +360,15 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 .vol-done { background: var(--gym); }
 .vol-planned { background: color-mix(in srgb, var(--gym) 28%, transparent); }
 .vol-num { text-align: right; font-variant-numeric: tabular-nums; }
+.status.paused { background: var(--line); }
+.pause-form { margin-top: 10px; font-size: 13px; }
+.pause-form summary { cursor: pointer; }
+.pause-form form { display: grid; gap: 8px; margin-top: 8px; }
+.pause-form label { display: grid; gap: 4px; color: var(--muted); }
+.pause-form input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card, transparent); color: var(--text); }
+.legacy { opacity: 0.8; }
+.legacy .label { color: var(--muted); font-weight: 500; }
+.superseded { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 50%, transparent); }
+.clarify { margin-top: 4px; padding: 4px 8px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 10%, transparent); font-size: 12.5px; color: var(--text); }
+.change { font-size: 13px; padding: 4px 0; border-top: 1px solid var(--line); }
+.superseded-note { color: var(--warn); }

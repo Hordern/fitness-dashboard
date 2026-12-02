@@ -216,54 +216,74 @@ function markdown(md) {
 }
 
 // Collapsed by default: the head shows a one-line preview, and opening it shows the full note.
-function renderNote(note) {
+// Summary first: the note's first line shows, the rest opens. A plan change made
+// after the note was written is flagged, so old advice isn't taken as current.
+function renderNote(note, planChanges = []) {
   if (!note) return;
   const body = note.body.replace(/^#\s.*\n/, ""); // drop Claude's own title line; the card head already says it
-  const preview = body.split("\n").map((l) => l.replace(/[#*]/g, "").trim()).find((l) => l.length > 20) ?? "";
+  const lines = body.split("\n");
+  const first = lines.findIndex((l) => l.replace(/[#*]/g, "").trim().length > 20);
+  const preview = first >= 0 ? lines.at(first).replace(/[#*]/g, "").trim().replace(/^(-|\d+\.)\s+/, "") : "";
+  const rest = first >= 0 ? lines.filter((_, i) => i !== first).join("\n") : body;
+  const later = planChanges.filter((c) => String(c.at).slice(0, 10) > note.date);
   $("note").innerHTML = `<details>
     <summary>
       <div class="card-head">${label("Coach's note", "spark", "--coach")}<span class="when">${relDay(note.date)} <span class="chev">›</span></span></div>
       <div class="note-preview">${esc(preview)}</div>
+      ${later.length ? `<div class="caption superseded-note">Written ${fmtShort(note.date)}. The plan has changed since (${later.length} change${later.length > 1 ? "s" : ""}, latest ${fmtShort(String(later.at(0).at).slice(0, 10))}), so parts of it may be out of date.</div>` : ""}
     </summary>
-    <div class="note-body">${markdown(body)}</div>
+    <div class="note-body">${markdown(rest)}</div>
   </details>`;
 }
 
 // ---------- Training ----------
 
-function renderWeek({ weeks, days, blockProgress: bp }) {
-  const today = todayIso();
-  const week = weeks.find((w) => today >= w.start_date && today <= w.end_date) ?? weeks.at(-1);
-  if (!week) $("runningSummary").textContent = "No plan yet";
-  if (!week) return ($("weekCard").innerHTML = `${label("This week", "run", "--run")}<div class="empty">No plan yet.</div>`);
+// This week is the calendar week (Mon–Sun) containing today, whatever the plan
+// says: planned runs come from the plan where there is one, runs done from Garmin.
+// While running is paused, planned days from the pause on aren't counted.
+function calendarWeek(today) {
+  const d = asDate(today), monday = new Date(d);
+  monday.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return Array.from({ length: 7 }, (_, i) => { const x = new Date(monday); x.setDate(monday.getDate() + i); return x.toLocaleDateString("en-CA"); });
+}
 
-  // Minutes run vs planned this week (km plans from older blocks fall back to km).
-  const rows = days.filter((d) => d.week_start === week.start_date);
-  const byMin = rows.some((d) => d.planned_min);
-  const done = rows.reduce((s, d) => s + Number(byMin ? d.actual_min ?? 0 : d.actual_km ?? 0), 0);
-  const planned = rows.reduce((s, d) => s + Number(byMin ? d.planned_min ?? 0 : d.planned_km ?? 0), 0);
-  const unit = byMin ? "min" : "km";
-  // "Base block 1 · Week 1 of 3 · Build" so it's clear what we're doing.
-  const title = bp?.week ? `${bp.label} · Week ${bp.week} of ${bp.weeks_total} · ${bp.week_kind === "deload" ? "Deload" : "Build"}` : `${week.label}`;
+function renderWeek({ days, runs, blockProgress: bp, runningBlock: block }) {
+  const today = todayIso();
+  const dates = calendarWeek(today);
+  const paused = block?.paused_at && block.paused_at <= today ? block : null;
+  const isPaused = (date) => paused && date >= paused.paused_at;
+  const planned = dates.map((date) => days.find((x) => x.date === date && (x.planned_min || x.planned_km)) ?? null);
+  const minutesOn = (date) => Math.round(runs.filter((r) => String(r.date).slice(0, 10) === date).reduce((a, r) => a + Number(r.duration_s ?? 0), 0) / 60);
+  const done = dates.reduce((a, date) => a + minutesOn(date), 0);
+  const plannedMin = planned.reduce((a, d, i) => a + (d && !isPaused(dates.at(i)) ? Number(d.planned_min ?? 0) : 0), 0);
+  const blockWeek = bp?.week && dates.some((date) => date >= block.start && date <= block.end);
+  const title = paused ? `Running paused since ${fmtShort(paused.paused_at)}${paused.pause_reason ? ` · ${paused.pause_reason}` : ""}`
+    : blockWeek ? `${bp.label} · Week ${bp.week} of ${bp.weeks_total} · ${bp.week_kind === "deload" ? "Deload" : "Build"}`
+    : "No running plan this week";
+  const dot = (date, d) => {
+    if (d && isPaused(date)) return "paused";
+    if (d) return runStatus(d);
+    return minutesOn(date) ? "done" : "";
+  };
   $("weekCard").innerHTML = `
-    <div class="card-head">${label("This week", "run", "--run")}<span class="when">${fmtShort(week.start_date)} – ${fmtShort(week.end_date)}</span></div>
+    <div class="card-head">${label("This week", "run", "--run")}<span class="when">${fmtShort(dates.at(0))} – ${fmtShort(dates.at(-1))}</span></div>
     <div class="block-title">${esc(title)}</div>
-    <div class="week-total"><span class="big">${byMin ? Math.round(done) : done.toFixed(1)}</span><span class="unit">of ${Math.round(planned * 10) / 10} ${unit}</span></div>
-    <div class="progress"><span style="width:${Math.min(100, (done / (planned || 1)) * 100)}%"></span></div>
-    <div class="week">${rows.map((d) => `
-      <div class="day${d.date === today ? " today" : ""}" title="${esc([d.gym, d.run_type].filter(Boolean).join(" · "))}">
-        ${asDate(d.date).toLocaleDateString(undefined, { weekday: "short" })}
-        <b>${asDate(d.date).getDate()}</b>
-        <div class="km">${d.planned_min ? `${d.actual_min ?? d.planned_min}′` : d.actual_km ?? d.planned_km ?? ""}</div>
-        <div class="status ${isRunDay(d) ? runStatus(d) : ""}"></div>
-      </div>`).join("")}</div>`;
+    <div class="week-total"><span class="big">${done}</span><span class="unit">${plannedMin ? `of ${plannedMin} min` : "min run"}</span></div>
+    ${plannedMin ? `<div class="progress"><span style="width:${Math.min(100, (done / plannedMin) * 100)}%"></span></div>` : ""}
+    <div class="week">${dates.map((date, i) => { const d = planned.at(i); const ran = minutesOn(date); return `
+      <div class="day${date === today ? " today" : ""}"${d ? ` title="${esc([d.gym, d.run_type].filter(Boolean).join(" · "))}"` : ""}>
+        ${asDate(date).toLocaleDateString(undefined, { weekday: "short" })}
+        <b>${asDate(date).getDate()}</b>
+        <div class="km">${ran ? `${ran}′` : d?.planned_min && !isPaused(date) ? `${d.planned_min}′` : ""}</div>
+        <div class="status ${dot(date, d)}"></div>
+      </div>`; }).join("")}</div>`;
 
   const next = days.find((d) => d.date >= today && isUpcomingRun(d));
   // The one line shown while Running is collapsed.
-  $("runningSummary").textContent = [
-    `${byMin ? Math.round(done) : done.toFixed(1)} of ${Math.round(planned * 10) / 10} ${unit} this week`,
-    next ? `next ${relDay(next.date)}` : "nothing planned",
-  ].join(" · ");
+  $("runningSummary").textContent = paused
+    ? `Paused since ${fmtShort(paused.paused_at)}${done ? ` · ${done} min this week` : ""}`
+    : [plannedMin ? `${done} of ${plannedMin} min this week` : `${done} min this week`, next ? `next ${relDay(next.date)}` : "nothing planned"].join(" · ");
+  if (paused) return renderPaused(paused);
   $("nextCard").innerHTML = `
     <div class="card-head">${label("Next run", "run", "--run")}<span class="when">${next ? relDay(next.date) : ""}</span></div>
     ${next ? `
@@ -272,7 +292,31 @@ function renderWeek({ weeks, days, blockProgress: bp }) {
       <div class="caption">${esc([next.planned_min && next.planned_km ? `≈${next.planned_km} km` : "", next.hr_guide, next.shoe].filter(Boolean).join(" · "))}</div>
       ${next.notes ? `<div class="caption">${esc(next.notes)}</div>` : ""}
       <div class="caption">${esc(next.gym ? `Gym that morning: ${next.gym}` : "")}</div>`
-    : '<div class="empty">No run planned yet.</div>'}`;
+    : '<div class="empty">No run planned yet.</div>'}
+    ${block ? `<details class="pause-form"><summary class="muted">Pause running…</summary>
+      <form id="pauseForm">
+        <label>Why <input name="reason" required maxlength="300" placeholder="e.g. knee, waiting for it to settle after leg day"></label>
+        <label>Review on <input name="review" type="date"></label>
+        <button class="btn" type="submit">Pause</button>
+      </form></details>` : ""}`;
+  const form = $("pauseForm");
+  if (form) form.onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(form);
+    await coachApi("/running/pause", "POST", { from: todayIso(), reason: f.get("reason"), review: f.get("review") || null });
+    location.reload();
+  };
+}
+
+// While running is paused the Next run card says so, with the reason, the review
+// date and a Resume button. Nothing is scored as missed until it's resumed.
+function renderPaused(b) {
+  $("nextCard").innerHTML = `
+    <div class="card-head">${label("Running paused", "run", "--run")}<span class="when">since ${fmtShort(b.paused_at)}</span></div>
+    <div class="caption" style="font-size:15px;color:var(--text);font-weight:600">${esc(b.pause_reason ?? "")}</div>
+    <div class="caption">${b.pause_review ? `Review on ${fmtShort(b.pause_review)}. ` : ""}Planned runs from ${fmtShort(b.paused_at)} aren't counted as missed.</div>
+    <button class="btn" id="resumeRunning" style="margin-top:10px">Resume running</button>`;
+  $("resumeRunning").onclick = async () => { await coachApi("/running/resume", "POST"); location.reload(); };
 }
 
 // Coach → Running plan: the current block's rules, then week by week with the
@@ -353,6 +397,7 @@ function renderPlanChanges(changes) {
 const LIFT_STATUS = {
   on_plan: ["on plan", "--ok"], progress_ready: ["ready to add load", "--run"],
   below_range: ["below range", "--warn"], under_load: ["under load", "--warn"], missed: ["missed", "--bad"],
+  fewer_sets: ["fewer sets", "--muted"],
 };
 const liftChip = (status) => { const [t, c] = LIFT_STATUS[status] ?? [status, "--muted"]; return `<span class="chip" style="--c: var(${c})">${t}</span>`; };
 const progressText = (p) => (!p ? "" : `<span class="${["load_up", "reps_up"].includes(p.kind) ? "up" : ["load_down", "reps_down"].includes(p.kind) ? "down" : "muted"}">${esc(p.text)}</span>`);
@@ -403,7 +448,8 @@ function renderLiftingPlan(lifting) {
   const { plan, block, week, sessions } = lifting;
   $("liftingWhen").innerHTML = `${esc(block?.name ?? "Lifting")} · week ${block?.week ?? "–"} <span class="chev">›</span>`;
   const latestFor = (sessionName, exName) => lastTimeFor(sessions, sessionName, exName);
-  const stateColor = { done: "--ok", partial: "--warn", not_yet: "--muted" };
+  const stateColor = { done: "--ok", in_progress: "--run", partial: "--warn", missed: "--bad", not_yet: "--muted" };
+  const stateText = (w) => ({ done: "done", in_progress: `in progress ${w.exercises_done}/${w.exercises_total}`, partial: `${w.exercises_done}/${w.exercises_total}`, missed: "missed" })[w.state] ?? "";
   const draw = (name) => {
     const ps = plan.sessions.find((s) => s.name === name);
     $("liftingPlan").innerHTML = `
@@ -418,7 +464,7 @@ function renderLiftingPlan(lifting) {
       <div class="caption">This week</div>
       <div class="lift-week">${week.map((w) => `<button class="lift-day${w.session === name ? " on" : ""}" data-s="${esc(w.session)}">
         <b>${esc(w.weekday)}</b>${esc(w.session)}<span class="dot" style="--c: var(${stateColor[w.state]})"></span>
-        <small>${w.state === "done" ? "done" : w.state === "partial" ? `${w.exercises_done}/${w.exercises_total}` : ""}</small></button>`).join("")}</div>
+        <small>${stateText(w)}</small></button>`).join("")}</div>
       <div class="row-title" style="margin-top:12px">${esc(ps.name)} · ${esc(ps.variation ?? "")}</div>
       ${ps.parts.map((part) => `
         ${ps.parts.length > 1 ? `<div class="caption"><strong>${esc(part.name)}</strong></div>` : ""}
@@ -434,13 +480,18 @@ function renderLiftingPlan(lifting) {
         </table></div>`).join("")}
       ${plan.sessions.some((s) => s.parts.some((p) => p.exercises.some((e) => e.derived))) ? '<div class="caption"><span class="chip" style="--c: var(--warn)">confirm</span> prescriptions were derived from your latest session; confirm or change them through Claude.</div>' : ""}
       <div class="caption">Updated ${relDay(plan.updated_at.slice(0, 10))} by ${esc(plan.updated_by)} · rest day: ${esc(plan.rest_day?.note ?? "Sunday")}</div>
-      <a class="btn" href="/api/lifting.xlsx">Download program spreadsheet (.xlsx)</a>`;
+      <a class="btn" href="/api/lifting.xlsx">Download program spreadsheet (.xlsx)</a>
+      ${lifting.changes?.length ? `<details class="changes"><summary>Plan change history (${lifting.changes.length})</summary>${lifting.changes.map((c) => `
+        <div class="change"><b>${fmtShort(String(c.at).slice(0, 10))}</b> ${esc(c.target)}: ${esc(changeText(c))} <span class="muted">· ${esc(c.author)}${c.reason ? ` · ${esc(c.reason)}` : ""}</span></div>`).join("")}</details>` : ""}`;
     $("liftingPlan").querySelectorAll(".lift-day").forEach((b) => (b.onclick = () => draw(b.dataset.s)));
   };
   // Open on today's planned session, or the first one.
   const todayWd = asDate(todayIso()).toLocaleDateString("en-AU", { weekday: "short" }).slice(0, 3);
   draw((plan.sessions.find((s) => s.weekday === todayWd) ?? plan.sessions[0]).name);
 }
+
+// "load_kg 60 → 62.5" from a plan change's before/after.
+const changeText = (c) => Object.keys(c.after ?? {}).filter((k) => !Array.isArray(c.after[k])).map((k) => `${k.replace(/_/g, " ")} ${c.before?.[k] ?? "–"} → ${c.after[k]}`).join(", ") || c.action.replace(/_/g, " ");
 
 // "2 parts, 06:59 and 11:26" or "part 1 Tue, part 2 Wed".
 const partsText = (parts) => parts.every((p) => p.date === parts[0].date)
@@ -492,24 +543,26 @@ function renderLiftSessions(lifting) {
     if (!m) return "";
     return [m.improved && `${m.improved} up`, m.same && `${m.same} same`, m.down && `${m.down} lighter`].filter(Boolean).join(" · ") + (m.improved || m.same || m.down ? vs : "");
   };
+  const stateBadge = (s) => s.state === "in_progress" ? '<span class="chip" style="--c: var(--run)">in progress</span> '
+    : s.state === "partial" ? '<span class="chip" style="--c: var(--muted)">partial</span> ' : "";
   const card = (s) => `
     <details class="lift-session"${s === lifting.sessions[0] ? " open" : ""}>
       <summary>
         <div class="row-date"><b>${relDay(s.date)}</b>${fmtShort(s.date)}</div>
         <div class="row-main">
           <div class="row-title">${esc(s.plan_session ?? s.jefit_name ?? "Workout")}${s.plan_session && s.planned_weekday && asDate(s.date).toLocaleDateString("en-AU", { weekday: "short" }).slice(0, 3) !== s.planned_weekday ? ` <span class="muted">(planned ${s.planned_weekday})</span>` : ""}</div>
-          <div class="row-detail">${s.parts ? `${esc(partsText(s.parts))} · ` : ""}${summaryLine(s)}${s.totals?.minutes ? ` · ${s.totals.minutes} min` : ""}</div>
+          <div class="row-detail">${stateBadge(s)}${s.parts ? `${esc(partsText(s.parts))} · ` : ""}${summaryLine(s)}${s.totals?.minutes ? ` · ${s.totals.minutes} min` : ""}</div>
         </div>
         <span class="chev">›</span>
       </summary>
       ${stats(s)}
       ${(s.coach_comments ?? []).map((c, i, all) => `<div class="comment lift-comment">${all.length > 1 ? `<strong>Part ${i + 1}${i ? "" : " on its own"}</strong>` : ""}${markdown(c)}</div>`).join("")}
       <div class="table-scroll"><table class="weeks lift-table">
-        <tr><th>Exercise</th><th>Today</th><th>${s.totals?.vs_last ? `vs ${fmtShort(s.totals.vs_last.date)}` : "vs last time"}</th><th>Next time</th></tr>
+        <tr><th>Exercise</th><th>Today</th><th>${s.totals?.vs_last ? `vs ${fmtShort(s.totals.vs_last.date)}` : "vs last time"}</th><th>${s.superseded_by ? `Next time <span class="muted">(superseded ${fmtShort(s.superseded_by)})</span>` : "Next time"}</th></tr>
         ${s.exercises.map((e) => `<tr><td>${esc(e.exercise)}</td>
           <td>${esc(e.done)}${e.drops ? `<div class="muted">drop ${esc(e.drops)}</div>` : ""}</td>
           <td>${progressText(e.progress && { ...e.progress, text: e.progress.text.replace(/ vs \d+ \w+$/, "") })}</td>
-          <td>${e.status === "progress_ready" ? liftChip(e.status) + " " : ""}${esc(e.next.text)}</td></tr>`).join("")}
+          <td class="${s.superseded_by ? "superseded" : ""}">${e.status === "progress_ready" ? liftChip(e.status) + " " : ""}${esc(e.next.text)}${e.next.clarify && !s.superseded_by ? `<div class="clarify">${esc(e.next.clarify)}</div>` : ""}</td></tr>`).join("")}
       </table></div>
       ${s.missing?.length ? `<div class="caption">Not done: ${esc(s.missing.map((m) => m.exercise).join(", "))}${s === lifting.sessions[0] && !s.parts && s.date >= isoDaysAgo(1) ? ". If you do these as a part 2 today or tomorrow, it joins this workout." : ""}</div>` : ""}
       ${s.extra?.length ? `<div class="caption">Also done: ${esc(s.extra.join(", "))}</div>` : ""}
@@ -662,13 +715,13 @@ function setSummary(sets) {
 function renderGymPlan(plan, lastDone) {
   const card = $("gymPlan");
   if (!plan) {
-    $("gymPlanHead").innerHTML = label("Gym plan", "dumbbell", "--gym");
+    $("gymPlanHead").innerHTML = '<span class="label muted">Old JEFIT routine</span>';
     return (card.innerHTML = '<div class="empty">Appears after the next JEFIT sync.</div>');
   }
-  // Open on the day trained longest ago — the one most likely to be next.
+  // JEFIT's routine from before the lifting plan: kept for reference, not used for any check.
   const oldest = [...plan.days].sort((a, b) => (lastDone[a.name] ?? "").localeCompare(lastDone[b.name] ?? ""))[0];
-  $("gymPlanHead").innerHTML = `${label(`Gym plan · ${plan.name}`, "dumbbell", "--gym")}
-    <span class="when">${plan.days.length} days · next up ${esc(oldest.name)} <span class="chev">›</span></span>`;
+  $("gymPlanHead").innerHTML = `<span class="label muted">Old JEFIT routine · ${esc(plan.name)}</span>
+    <span class="when">reference only, not the current plan <span class="chev">›</span></span>`;
   const draw = (dayName) => {
     const day = plan.days.find((d) => d.name === dayName);
     card.innerHTML = `
@@ -1213,7 +1266,7 @@ async function main() {
   renderAlerts(data.alerts);
   renderReading(data.reading);
   renderHealth(data);
-  renderNote(data.note);
+  renderNote(data.note, data.planChanges ?? []);
   renderWeek(data);
   renderPlan(data);
   renderPlanChanges(data.planChanges ?? []);

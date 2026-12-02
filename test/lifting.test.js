@@ -4,7 +4,7 @@ process.env.DATABASE_URL ??= "postgres://test@localhost/none"; // db.js needs on
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-const { analyseSession, joinParts, weekVolume } = await import("../src/lifting/analysis.js");
+const { analyseSession, joinParts, weekVolume, weekAdherence, workoutState } = await import("../src/lifting/analysis.js");
 
 const ex = (name, jefit, load_kg, sets, reps_min, reps_max) => ({ name, jefit: [jefit], load_kg, step_kg: 2.5, sets_min: sets, sets_max: sets, reps_min, reps_max });
 const plan = {
@@ -64,7 +64,50 @@ test("an exercise skipped last time says so instead of comparing with an older s
 });
 
 test("working above the prescribed load sets the next target at the heavier weight", () => {
-  assert.match(byName("Cable lateral raise").next.text, /^stay at 9\.1 kg, beat the reps \(plan says 6\.8 kg\)$/);
+  assert.equal(byName("Cable lateral raise").next.text, "9.1 kg × 3: 10, 10, 10 (last 9, 9) (plan says 6.8 kg)");
+});
+
+test("next targets are specific: one more rep per comparable set, capped at the top of the range", () => {
+  assert.equal(byName("Close-grip bench").next.text, "62.5 kg × 3: 12, 12, 12 (last 13, 12, 11)");
+  assert.equal(byName("Overhead extension").next.text, "18.1 kg × 3: 15, 15, 15 (last 14, 14, 14)");
+});
+
+test("no comparable sets at the target load: aim for the bottom of the range", () => {
+  assert.equal(byName("V-bar pushdown").next.text, "38.6 kg × 3 × 10+");
+});
+
+test("a prescribed load not attempted two sessions running becomes a question", () => {
+  assert.match(byName("V-bar pushdown").next.clarify, /^The plan says 38\.6 kg, but this time and on 25 Nov you used 36\.3 kg both times/);
+  assert.equal(byName("Close-grip bench").next.clarify, undefined);
+});
+
+test("every set at the top of the range earns the step up", () => {
+  const top = session("2026-12-09", [{ name: "Barbell Bench Press (Close Grip)", sets: [W(62.5, 12), W(62.5, 12), W(62.5, 13)] }]);
+  const c = analyseSession(top, plan, [{ ...top, parts: [top] }, ...history]);
+  assert.equal(c.exercises[0].status, "progress_ready");
+  assert.equal(c.exercises[0].next.load_kg, 65);
+  assert.match(c.exercises[0].next.text, /^65 kg × 3 × 8\+/);
+});
+
+test("workout state: in progress on its own day, partial after, complete when nothing is missing", () => {
+  assert.equal(workoutState({ date: "2026-12-02", missing: [{ exercise: "Dips" }] }, "2026-12-02"), "in_progress");
+  assert.equal(workoutState({ date: "2026-12-02", missing: [{ exercise: "Dips" }] }, "2026-12-03"), "partial");
+  assert.equal(workoutState({ date: "2026-12-02", missing: [] }, "2026-12-02"), "complete");
+});
+
+test("week adherence: a planned day gone by with nothing done is missed; later days are not yet", () => {
+  const sessions = [{ date: "2026-12-02", plan_session: "Arms A", exercises: [{ exercise: "Close-grip bench" }] }];
+  const onThu = weekAdherence(plan, sessions, "2026-12-03");
+  assert.equal(onThu.find((w) => w.session === "Arms A").state, "partial");
+  assert.equal(onThu.find((w) => w.session === "Arms B").state, "not_yet");
+  const onSun = weekAdherence(plan, [], "2026-12-06");
+  assert.equal(onSun.find((w) => w.session === "Arms B").state, "missed");
+  assert.equal(weekAdherence(plan, sessions, "2026-12-02").find((w) => w.session === "Arms A").state, "in_progress");
+});
+
+test("each check records the plan version it was compared with", () => {
+  const versioned = { ...plan, updated_at: "2026-11-20T10:00:00Z" };
+  assert.equal(analyseSession(today, versioned, history).plan_version, "2026-11-20T10:00:00Z");
 });
 
 test("session totals exclude warm-ups and drops, and compare like with like", () => {
