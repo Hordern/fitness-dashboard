@@ -301,3 +301,52 @@ create table if not exists ai_runs (
 );
 create index if not exists ai_runs_at_idx on ai_runs (at desc);
 create unique index if not exists ai_runs_event_ok_idx on ai_runs (event_key) where status = 'ok' and event_key is not null;
+
+-- Discovery (src/discovery/): the hypothesis register. Deterministic detectors
+-- find candidates weekly or on demand; evidence_hash changes only when the
+-- evidence does, so an unchanged finding is never re-interpreted by AI.
+-- Findings that stop qualifying are closed with a conclusion, never deleted.
+create table if not exists findings (
+  id               serial primary key,
+  key              text not null unique,
+  kind             text not null,
+  title            text not null,
+  evidence         jsonb not null,
+  evidence_hash    text not null,
+  sample_size      int,
+  uncertainty      text,
+  proposed_action  text,
+  status           text not null default 'open' check (status in ('open', 'supported', 'disproven', 'inconclusive', 'closed')),
+  next_review      date,
+  conclusion       text,
+  interpretation   text,
+  interpreted_hash text,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now()
+);
+
+-- Personal experiments Daniel proposes and approves. Nothing here changes the
+-- plan: the intervention is his to carry out; the system compares the measures
+-- with the baseline at the review date, allowing an inconclusive result.
+create table if not exists experiments (
+  id              serial primary key,
+  title           text not null,
+  hypothesis      text not null,
+  intervention    text not null,
+  baseline_from   date not null,
+  baseline_to     date not null,
+  start_date      date not null,
+  weeks           int not null check (weeks between 1 and 26),
+  measures        text[] not null,
+  confounders     text,
+  constraints     text,
+  stop_conditions text,
+  review_on       date not null,
+  status          text not null default 'proposed' check (status in ('proposed', 'running', 'stopped', 'completed')),
+  result          jsonb,
+  conclusion      text,
+  created_by      text not null,
+  created_at      timestamptz not null default now(),
+  approved_at     timestamptz,
+  stopped_at      timestamptz
+);

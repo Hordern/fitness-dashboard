@@ -122,13 +122,33 @@ const avg = (xs) => (xs.length ? Math.round(xs.reduce((a, x) => a + x, 0) / xs.l
 
 export async function exerciseDrilldown(name) {
   const plan = await getLiftingPlan();
-  const pes = (plan?.sessions ?? []).flatMap((ps) => ps.parts.flatMap((p) => p.exercises.map((e) => ({ ...e, session: ps.name }))))
-    .filter((e) => e.name.toLowerCase() === String(name).toLowerCase());
-  const names = [...new Set([name, ...pes.flatMap((e) => e.jefit ?? [])].map((n) => n.toLowerCase()))];
-  const rows = await query(`select id, date::text, name, exercises, raw, plan_check from gym_sessions where date >= current_date - 365 order by date, id`);
-  const workouts = joinParts(rows, plan ?? { sessions: [] });
+  const workouts = await workoutsSince(365, plan);
+  const history = exerciseHistoryIn(workouts, plan, name);
+  return {
+    exercise: name,
+    prescriptions: planEntries(plan, name).map((e) => ({ session: e.session, load_kg: e.load_kg ?? null, sets: e.sets_min === e.sets_max ? e.sets_max : `${e.sets_min}–${e.sets_max}`, reps: `${e.reps_min}–${e.reps_max}`, step_kg: e.step_kg ?? null })),
+    method: "Estimated 1RM uses the Epley formula (weight × (1 + reps/30)) on working sets of 12 reps or fewer; warm-ups and drop sets are excluded. Rest is the time between logged sets.",
+    plateaus: plateausIn(history),
+    history,
+  };
+}
+
+export async function workoutsSince(days, plan) {
+  const rows = await query(`select id, date::text, name, exercises, raw, plan_check from gym_sessions where date >= current_date - $1::int order by date, id`, [days]);
+  return joinParts(rows, plan ?? { sessions: [] });
+}
+
+const planEntries = (plan, name) => (plan?.sessions ?? []).flatMap((ps) => ps.parts.flatMap((p) => p.exercises.map((e) => ({ ...e, session: ps.name }))))
+  .filter((e) => e.name.toLowerCase() === String(name).toLowerCase());
+
+export const plateausIn = (history) => [...new Set(history.map((h) => h.session).filter(Boolean))]
+  .map((s) => plateau(history.filter((h) => h.session === s), s)).filter(Boolean);
+
+// One exercise's workouts, newest first (pure: workouts already loaded).
+export function exerciseHistoryIn(workouts, plan, name) {
+  const names = [...new Set([name, ...planEntries(plan, name).flatMap((e) => e.jefit ?? [])].map((n) => n.toLowerCase()))];
   const history = [];
-  for (const w of [...workouts].sort((a, b) => b.parts.at(-1).date.localeCompare(a.parts.at(-1).date))) { // newest first
+  for (const w of [...workouts].sort((a, b) => b.parts.at(-1).date.localeCompare(a.parts.at(-1).date))) {
     const ex = w.exercises.find((e) => names.includes(e.name.toLowerCase()));
     if (!ex || !working(ex).length) continue;
     const d = exerciseDetail(ex);
@@ -138,17 +158,12 @@ export async function exerciseDrilldown(name) {
       date: w.parts.at(-1).date, session: plan ? classify(w, plan)?.session.name ?? null : null,
       sets: working(ex).map((s) => `${s.weight_kg || "BW"}×${s.reps}`).join(", "),
       drops: drops(ex).map((s) => `${s.weight_kg || "BW"}×${s.reps}`).join(", ") || null,
-      top_kg: d.top_kg, reps_at_top: Math.max(...working(ex).filter((x) => (x.weight_kg ?? 0) === d.top_kg).map((x) => x.reps)), best_e1rm_kg: d.best_e1rm_kg, volume_kg: d.volume_kg, rep_dropoff: d.rep_dropoff, avg_rest_s: avg(rests),
+      top_kg: d.top_kg, reps_at_top: Math.max(...working(ex).filter((x) => (x.weight_kg ?? 0) === d.top_kg).map((x) => x.reps)), best_e1rm_kg: d.best_e1rm_kg,
+      volume_kg: d.volume_kg, rep_dropoff: d.rep_dropoff, avg_rest_s: avg(rests),
       status: frozen?.status ?? null,
     });
   }
-  return {
-    exercise: name,
-    prescriptions: pes.map((e) => ({ session: e.session, load_kg: e.load_kg ?? null, sets: e.sets_min === e.sets_max ? e.sets_max : `${e.sets_min}–${e.sets_max}`, reps: `${e.reps_min}–${e.reps_max}`, step_kg: e.step_kg ?? null })),
-    method: "Estimated 1RM uses the Epley formula (weight × (1 + reps/30)) on working sets of 12 reps or fewer; warm-ups and drop sets are excluded. Rest is the time between logged sets.",
-    plateaus: [...new Set(history.map((h) => h.session).filter(Boolean))].map((s) => plateau(history.filter((h) => h.session === s), s)).filter(Boolean),
-    history,
-  };
+  return history;
 }
 
 // A possible plateau: the last `n` workouts of the same plan session span at

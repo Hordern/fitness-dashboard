@@ -15,6 +15,8 @@ import { reviewLifting } from "./lifting/review.js";
 import { writeReading } from "./health/reading.js";
 import { detectActions } from "./actions/detect.js";
 import { skippable } from "./ai/runs.js";
+import { runDiscovery } from "./discovery/findings.js";
+import { evaluateExperiments } from "./discovery/experiments.js";
 
 await syncData();
 
@@ -47,6 +49,9 @@ if (localHour() >= COACH_HOUR_LOCAL && !done) {
   await recordSync("lifting", () => checkLifting());
   await recordSync("lift-review", () => skippable(() => reviewLifting()));
   await recordSync("coach", () => skippable(() => runNightlyCoach()));
+  // Discovery is weekly (Sundays), not every sync; experiments are checked daily for their review date.
+  if (new Date(today + "T00:00:00Z").getUTCDay() === 0) await recordSync("discovery", () => skippable(() => runDiscovery(today)));
+  await recordSync("experiments", async () => `${await evaluateExperiments(today)} evaluated`);
 }
 
 // The action centre's findings (deterministic, idempotent): after every sync.

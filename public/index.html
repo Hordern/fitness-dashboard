@@ -146,6 +146,15 @@
       <!-- Action centre (src/actions/): decisions, questions, changes being watched. -->
       <article class="card" id="actionCentre"></article>
 
+      <!-- Discovery (src/discovery/): findings from the data, and personal experiments. -->
+      <details class="card collapsible" id="discoveryCard">
+        <summary class="card-head">
+          <span class="label" style="--c: var(--coach)">Discovery</span>
+          <span class="when" id="discoveryWhen">findings and experiments <span class="chev">›</span></span>
+        </summary>
+        <div class="collapsible-body" id="discoveryBody"></div>
+      </details>
+
       <!-- Shared memory: what every coach keeps in mind (src/memory/store.js). -->
       <details class="card collapsible" id="memoryCard">
         <summary class="card-head">

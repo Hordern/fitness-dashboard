@@ -1226,6 +1226,69 @@ async function openExercise(name) {
   $("closeExercise").onclick = () => (card.hidden = true);
 }
 
+// ---------- Discovery (Coach) ----------
+// Findings the weekly discovery found, with evidence, sample size and
+// uncertainty, and Daniel's experiments. He judges findings and approves or
+// stops experiments; nothing here changes the plan.
+
+function renderDiscovery(findings = [], experiments = { list: [], measures: {} }) {
+  const running = experiments.list.filter((x) => x.status === "running").length;
+  $("discoveryWhen").innerHTML = `${findings.length} finding${findings.length === 1 ? "" : "s"}${running ? ` · ${running} experiment running` : ""} <span class="chev">›</span>`;
+  const finding = (f) => `<div class="action-item">
+      <div class="action-head"><b>${esc(f.title)}</b>${f.status === "supported" ? ' <span class="chip" style="--c: var(--ok)">useful</span>' : ""}</div>
+      ${f.interpretation ? `<div>${esc(f.interpretation)}</div>` : ""}
+      ${f.proposed_action ? `<div class="caption"><strong>Worth considering:</strong> ${esc(f.proposed_action)}</div>` : ""}
+      <div class="caption">${f.sample_size != null ? `${f.sample_size} observations · ` : ""}${esc(f.uncertainty ?? "")}</div>
+      <details class="evidence"><summary class="muted">Evidence</summary><pre>${esc(JSON.stringify(f.evidence, null, 1))}</pre></details>
+      ${f.status === "open" ? `<div class="action-buttons"><button class="btn small" data-finding="supported" data-id="${f.id}">Useful</button><button class="btn small ghost" data-finding="disproven" data-id="${f.id}">Not right</button></div>` : ""}
+    </div>`;
+  const exp = (x) => `<div class="action-item">
+      <div class="action-head"><span class="chip" style="--c: var(--muted)">${esc(x.status)}</span> <b>${esc(x.title)}</b></div>
+      <div class="caption">${esc(x.hypothesis)} · ${esc(x.intervention)} · ${x.weeks} weeks from ${fmtShort(x.start_date)}, review ${fmtShort(x.review_on)} · baseline ${fmtShort(x.baseline_from)}–${fmtShort(x.baseline_to)}</div>
+      <div class="caption">Measures: ${x.measures.map((m) => esc(experiments.measures[m] ?? m)).join(", ")}${x.stop_conditions ? ` · stop if ${esc(x.stop_conditions)}` : ""}</div>
+      ${x.conclusion ? `<div>${esc(x.conclusion)}</div>` : ""}
+      <div class="action-buttons">${x.status === "proposed" ? `<button class="btn small" data-exp="approve" data-id="${x.id}">Approve and start</button>` : ""}${["proposed", "running"].includes(x.status) ? `<button class="btn small ghost" data-exp="stop" data-id="${x.id}">Stop</button>` : ""}</div>
+    </div>`;
+  const today = todayIso();
+  $("discoveryBody").innerHTML = `
+    <p class="caption">Found by code from your data each Sunday (or now). Personal correlations with sample sizes, not proof of cause.</p>
+    <button class="btn small" id="runDiscovery">Look for findings now</button>
+    ${findings.length ? findings.map(finding).join("") : '<div class="empty">No findings at the moment.</div>'}
+    <h4 class="memory-kind">Experiments</h4>
+    ${experiments.list.map(exp).join("") || '<div class="caption">None yet.</div>'}
+    <details class="pause-form"><summary class="muted">Propose an experiment…</summary>
+      <form id="experimentForm">
+        <label>Title <input name="title" required maxlength="120" placeholder="e.g. Fewer working sets"></label>
+        <label>Hypothesis <input name="hypothesis" required maxlength="300" placeholder="e.g. 20% fewer sets improves HRV without losing strength"></label>
+        <label>What you'll do <input name="intervention" required maxlength="300"></label>
+        <label>Baseline from <input name="baseline_from" type="date" required value="${addDaysIso(today, -28)}"></label>
+        <label>Baseline to <input name="baseline_to" type="date" required value="${addDaysIso(today, -1)}"></label>
+        <label>Start <input name="start_date" type="date" required value="${today}"></label>
+        <label>Weeks <input name="weeks" type="number" min="1" max="26" value="4" required></label>
+        <label>Measures ${Object.entries(experiments.measures).map(([k, l]) => `<span><input type="checkbox" name="measures" value="${k}"> ${esc(l)}</span>`).join(" ")}</label>
+        <label>Other things that could explain a change <input name="confounders" maxlength="300"></label>
+        <label>Stop if <input name="stop_conditions" maxlength="300" placeholder="e.g. any knee pain"></label>
+        <button class="btn" type="submit">Propose</button>
+      </form></details>`;
+  $("runDiscovery").onclick = async (e) => { e.target.disabled = true; e.target.textContent = "Looking…"; try { await coachApi("/discovery/run", "POST"); location.reload(); } catch (err) { alert(err.message); e.target.disabled = false; } };
+  $("experimentForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try { await coachApi("/experiments", "POST", { ...Object.fromEntries(f), measures: f.getAll("measures") }); location.reload(); } catch (err) { alert(err.message); }
+  };
+  $("discoveryBody").onclick = async (e) => {
+    const f = e.target.closest("[data-finding]"), x = e.target.closest("[data-exp]");
+    if (!f && !x) return;
+    (f ?? x).disabled = true;
+    try {
+      if (f) await coachApi(`/findings/${f.dataset.id}`, "POST", { status: f.dataset.finding });
+      else await coachApi(`/experiments/${x.dataset.id}/${x.dataset.exp}`, "POST");
+      location.reload();
+    } catch (err) { alert(err.message); (f ?? x).disabled = false; }
+  };
+}
+const addDaysIso = (iso, n) => new Date(Date.parse(iso) + n * 86_400_000).toISOString().slice(0, 10);
+
 // ---------- Shared memory ----------
 // Goals, constraints, observations, preferences and decisions every coach reads.
 // Daniel's entries are confirmed; a coach's suggestion shows "suggested" until
@@ -1477,6 +1540,7 @@ async function main() {
   renderMemory(data.memory);
   renderActions(data.actions);
   renderGoals(data.memory);
+  renderDiscovery(data.findings, data.experiments);
   renderBody(data.body);
   renderPatterns(data.cross);
   $("gymList").addEventListener("click", (e) => { const b = e.target.closest("[data-exercise]"); if (b) openExercise(b.dataset.exercise); });

@@ -22,6 +22,9 @@ import { activeMemory, addMemory, confirmMemory, retireMemory, updateGoal } from
 import { bodyComposition } from "./insights/body.js";
 import { crossInsights } from "./insights/cross.js";
 import { exerciseDrilldown } from "./lifting/session-detail.js";
+import { judgeFinding, openFindings, runDiscovery } from "./discovery/findings.js";
+import { MEASURES, approveExperiment, createExperiment, listExperiments, stopExperiment } from "./discovery/experiments.js";
+import { skippable } from "./ai/runs.js";
 import { actionCentre, closeForMemory, decide } from "./actions/store.js";
 
 const app = express();
@@ -126,6 +129,8 @@ app.get("/api/dashboard", async (_req, res, next) => {
       actions: await actionCentre(),
       body: bodyComposition(weights),
       cross: await crossInsights(localDate()),
+      findings: await openFindings(),
+      experiments: { list: await listExperiments(), measures: Object.fromEntries(Object.entries(MEASURES).map(([k, m]) => [k, m.label])) },
     });
   } catch (err) {
     next(err);
@@ -236,6 +241,13 @@ app.post("/api/coach/memory/:id/retire", handle(async (req) => {
   await closeForMemory(r.retired, "Dropped in Shared memory");
   return r;
 }));
+// Discovery: run on demand (also weekly from daily.js), and Daniel's verdict on a finding.
+app.post("/api/coach/discovery/run", handle(() => skippable(() => runDiscovery(localDate()))));
+app.post("/api/coach/findings/:id", handle((req) => judgeFinding(Number(req.params.id), String(req.body?.status ?? ""), req.body?.note)));
+// Experiments: Daniel proposes, approves and can stop; nothing changes the plan.
+app.post("/api/coach/experiments", handle((req) => createExperiment(req.body ?? {}, "Daniel (dashboard)")));
+app.post("/api/coach/experiments/:id/approve", handle((req) => approveExperiment(Number(req.params.id))));
+app.post("/api/coach/experiments/:id/stop", handle((req) => stopExperiment(Number(req.params.id), req.body?.reason)));
 // Action centre decisions (src/actions/store.js): approve/reject/defer/close.
 app.post("/api/coach/actions/:id", handle((req) => decide(Number(req.params.id), String(req.body?.decision ?? ""), {
   by: "Daniel (dashboard)", note: req.body?.note ? String(req.body.note).slice(0, 500) : null,
