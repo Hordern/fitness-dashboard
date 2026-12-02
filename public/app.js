@@ -4,8 +4,6 @@ const HR_GUIDE = 148;
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const $ = (id) => document.getElementById(id);
-// Palette preview while the v1.3 palette is being chosen: ?palette=cool.
-try { const p = new URLSearchParams(location.search).get("palette"); if (p === "cool") document.documentElement.dataset.palette = "cool"; } catch {}
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const todayIso = () => new Date().toLocaleDateString("en-CA");
 const asDate = (d) => new Date(d.slice(0, 10) + "T00:00:00");
@@ -210,12 +208,12 @@ function renderTrainingSummary(lifting) {
   const el = $("trainingSummary");
   if (!lifting?.plan) return (el.innerHTML = `<div class="card-head">${label("Training", "dumbbell", "--gym")}</div><div class="empty">No lifting plan yet.</div>`);
   const t = todayIso();
-  const today = lifting.week.find((w) => w.dates.includes(t));
+  const today = lifting.week.find((w) => w.dates.includes(t)) ?? lifting.week.find((w) => w.date === t); // done today, else planned today
   const next = lifting.week.find((w) => w.date > t && !w.dates.length);
   const holds = lifting.holds ?? [];
   el.innerHTML = `<div class="card-head">${label("Training", "dumbbell", "--gym")}<a class="when" href="#training">Training ›</a></div>
     <div class="summary-rows">
-      <div><span class="muted">Today</span><b>${today ? esc(today.session) : "Rest or not logged"}</b>${today ? `<span class="caption">${today.exercises_done} of ${today.exercises_total} exercises recorded</span>` : ""}</div>
+      <div><span class="muted">Today</span><b>${today ? esc(today.session) : "Rest day"}</b>${today ? `<span class="caption">${today.dates.length ? `${today.exercises_done} of ${today.exercises_total} exercises recorded` : `Planned · not logged yet (${today.exercises_total} exercises)`}</span>` : ""}</div>
       <div><span class="muted">Next</span><b>${next ? esc(next.session) : "Next week"}</b>${next ? `<span class="caption">${esc(relDay(next.date))}</span>` : ""}</div>
     </div>
     ${holds.length ? `<div class="caption hold-note">Suspended on purpose: ${holds.map((h) => esc(h.exercise)).join(", ")}</div>` : ""}`;

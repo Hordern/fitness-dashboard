@@ -7,7 +7,7 @@
   --bg: #edeae4;
   --card: #fffefc;
   --text: #1c1917;
-  --muted: #7a726c;
+  --muted: #6d6660;
   --line: #e6e2db;
   --track: #efebe5;
   --accent: #ec4067;
@@ -42,35 +42,6 @@
   --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
 }
 
-/* The v1.3 reference palette: cool slate and teal, muted accents. Only the
-   colour tokens change; every component reads them. (Preview: ?palette=cool) */
-:root[data-palette="cool"] {
-  --bg: #f5f7f8;
-  --card: #ffffff;
-  --text: #172d40;
-  --muted: #637383;
-  --line: #e3e8ec;
-  --track: #edf1f3;
-  --accent: #398574;
-  --shadow: 0 1px 2px rgba(23, 45, 64, 0.04), 0 6px 18px rgba(23, 45, 64, 0.05);
-  --heart: #b5555b;
-  --hrv: #648dad;
-  --ready: #398574;
-  --sleep: #648dad;
-  --weight: #bd9753;
-  --load: #bd9753;
-  --run: #398574;
-  --gym: #4f7896;
-  --coach: #398574;
-  --ok: #398574;
-  --warn: #bd9753;
-  --bad: #b5555b;
-  --info: #648dad;
-  --attention: #bd9753;
-  --wash: radial-gradient(70% 130% at 0% 0%, #e2ecef 0%, transparent 62%),
-          radial-gradient(60% 130% at 100% 0%, #dcebe6 0%, transparent 62%);
-}
-
 * { box-sizing: border-box; }
 [hidden] { display: none !important; } /* class styles like .chat-form's display:flex mustn't override hidden */
 html { scroll-behavior: smooth; }
@@ -100,7 +71,7 @@ a { color: inherit; }
   text-decoration: none; font-weight: 500; transition: background 0.15s;
 }
 .sidebar a:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
-.sidebar a.active { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.sidebar a.active { background: color-mix(in srgb, var(--accent) 12%, transparent); color: color-mix(in srgb, var(--accent) 70%, black); }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
 .sync-bad { color: var(--bad); }
 
@@ -125,8 +96,10 @@ section:first-of-type h2 { margin-top: 0; }
 }
 .cards .card { margin-bottom: 0; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
-.label { display: inline-flex; align-items: center; gap: 6px; color: var(--c); font-weight: 600; font-size: 15px; }
-.label svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+/* Coloured text is the token mixed with 26% black, so every hue reads at
+   WCAG AA (4.5:1) on a card; icons, dots and bars keep the full colour. */
+.label { display: inline-flex; align-items: center; gap: 6px; color: color-mix(in srgb, var(--c) 74%, black); font-weight: 600; font-size: 15px; }
+.label svg { width: 17px; height: 17px; fill: none; stroke: var(--c); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .when { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 /* Metric card: number on the left, its gauge or sparkline on the right. */
@@ -145,7 +118,7 @@ section:first-of-type h2 { margin-top: 0; }
 .reading-body { margin: 8px 0 0; font-size: 15px; line-height: 1.55; color: color-mix(in srgb, var(--text) 82%, var(--muted)); max-width: 72ch; }
 .chip {
   display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.03em;
-  background: color-mix(in srgb, var(--c) 13%, transparent); color: var(--c); vertical-align: middle;
+  background: color-mix(in srgb, var(--c) 13%, transparent); color: color-mix(in srgb, var(--c) 62%, black); vertical-align: middle;
 }
 .viz { flex: none; }
 .ring-text { font: 600 13px var(--sans); fill: var(--muted); }
@@ -221,7 +194,7 @@ details.more > summary { padding: 10px 0 4px; color: var(--muted); font-size: 13
 .lift-day.on { border-color: var(--gym); box-shadow: 0 0 0 1px var(--gym) inset; }
 .lift-table td { font-size: 12.5px; }
 .lift-table td:first-child { font-weight: 600; }
-.up { color: var(--ok); font-weight: 600; } .down { color: var(--bad); }
+.up { color: color-mix(in srgb, var(--ok) 74%, black); font-weight: 600; } .down { color: color-mix(in srgb, var(--bad) 74%, black); }
 .lift-session { border-top: 1px solid var(--line); padding: 4px 0 10px; }
 .lift-session:first-of-type { border-top: none; }
 .lift-session > summary { list-style: none; display: flex; gap: 14px; align-items: flex-start; cursor: pointer; padding: 10px 0 6px; }
@@ -406,7 +379,7 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 .superseded { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 50%, transparent); }
 .clarify { margin-top: 4px; padding: 4px 8px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 10%, transparent); font-size: 12.5px; color: var(--text); }
 .change { font-size: 13px; padding: 4px 0; border-top: 1px solid var(--line); }
-.superseded-note { color: var(--warn); }
+.superseded-note { color: color-mix(in srgb, var(--warn) 74%, black); }
 
 /* Shared memory */
 .memory-kind { margin: 14px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
@@ -474,7 +447,7 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 .summary-rows { display: grid; gap: 10px; }
 .summary-rows > div { display: grid; grid-template-columns: 56px 1fr; column-gap: 10px; align-items: baseline; }
 .summary-rows .caption { grid-column: 2; margin-top: 0; }
-.hold-note { color: var(--attention); font-weight: 500; }
+.hold-note { color: color-mix(in srgb, var(--attention) 74%, black); font-weight: 500; }
 
 
 /* Claude's interpretation under a calculated reading (v1.3 contextual intelligence) */
