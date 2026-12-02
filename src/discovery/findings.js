@@ -17,7 +17,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import * as z from "zod";
 import { query } from "../db.js";
-import { getLiftingPlan } from "../lifting/analysis.js";
+import { getLiftingPlan, muscleVolumeVsPlan } from "../lifting/analysis.js";
 import { exerciseHistoryIn, plateausIn, workoutsSince } from "../lifting/session-detail.js";
 import { crossInsights } from "../insights/cross.js";
 import { activeMemory, memoryPrompt } from "../memory/store.js";
@@ -32,7 +32,7 @@ const addDays = (iso, n) => new Date(Date.parse(iso) + n * DAY).toISOString().sl
 export async function runDiscovery(today, { interpret = true } = {}) {
   const plan = await getLiftingPlan();
   const candidates = [
-    ...(plan?.sessions ? await liftingCandidates(plan) : []),
+    ...(plan?.sessions ? await liftingCandidates(plan, today) : []),
     ...(await aerobicCandidate(today)),
     ...(await strengthCandidate(today)),
     ...(await outcomesCandidate()),
@@ -43,39 +43,61 @@ export async function runDiscovery(today, { interpret = true } = {}) {
   return `${note}; ${await interpretFindings()}`;
 }
 
-async function liftingCandidates(plan) {
+async function liftingCandidates(plan, today) {
   const workouts = await workoutsSince(120, plan);
   const out = [];
-  const names = [...new Set(plan.sessions.flatMap((ps) => ps.parts.flatMap((p) => p.exercises.map((e) => e.name))))];
-  for (const name of names) {
-    const history = exerciseHistoryIn(workouts, plan, name);
-    for (const p of plateausIn(history)) {
-      const recent = history.filter((h) => h.session === p.session).slice(0, 4).map((h) => ({ date: h.date, sets: h.sets }));
-      out.push({
-        key: `plateau:${p.session}:${name}`, kind: "plateau", title: `${name} (${p.session}): no gain over the last three workouts`,
-        evidence: { session: p.session, exercise: name, best_before: p.best_before, recent }, sample_size: recent.length,
-        uncertainty: "Three workouts over three weeks is a candidate threshold, not a rule; rest, order and sleep vary between workouts.",
-        proposed_action: "Look at rest times and exercise order first; a small load or rep-range change only if it continues. Holding steady can be deliberate.",
-      });
-    }
-  }
   // Planned exercises missed in 3 of the last 4 workouts of their session (frozen checks).
   const checks = await query(
     `select distinct on (plan_check->>'plan_session', date) plan_check->>'plan_session' as session, date::text, plan_check->'missing' as missing
      from gym_sessions where plan_check is not null and date >= current_date - 60 order by plan_check->>'plan_session', date desc`);
-  const bySession = Map.groupBy(checks.filter((c) => c.session), (c) => c.session);
-  for (const [session, rows] of bySession) {
+  const skipped = new Set();
+  for (const [session, rows] of Map.groupBy(checks.filter((c) => c.session), (c) => c.session)) {
     const last4 = rows.slice(0, 4);
     if (last4.length < 4) continue;
     const counts = new Map();
     for (const r of last4) for (const m of r.missing ?? []) counts.set(m.exercise, [...(counts.get(m.exercise) ?? []), r.date]);
     for (const [exercise, dates] of counts) {
       if (dates.length < 3) continue;
+      skipped.add(`${session}:${exercise}`);
       out.push({
         key: `skipped:${session}:${exercise}`, kind: "plan_divergence", title: `${exercise} skipped in ${dates.length} of the last 4 ${session} workouts`,
         evidence: { session, exercise, missed_on: dates, workouts: last4.map((r) => r.date) }, sample_size: 4,
         uncertainty: "JEFIT may not have logged it, or it was swapped for something similar.",
         proposed_action: "Decide whether it stays in the plan, moves to another day, or is replaced.",
+      });
+    }
+  }
+  // Muscles persistently short of the plan's weekly sets: under 70% of plan in at
+  // least 3 of the last 4 complete weeks. Names the planned exercises behind it.
+  for (const v of muscleVolumeVsPlan(plan, workouts, today)) {
+    if (v.weeks_short < 3) continue;
+    out.push({
+      key: `volume:${v.muscle}`, kind: "volume_divergence",
+      title: `${v.muscle}: ${v.pct_of_plan}% of the plan's weekly sets over the last 4 weeks`,
+      evidence: { muscle: v.muscle, planned_per_week: v.planned_per_week, weeks: v.weeks, exercises_missing: v.not_done }, sample_size: 4,
+      uncertainty: "Direct working sets only (secondary work not counted); an exercise JEFIT names differently may be missed.",
+      proposed_action: v.not_done.length
+        ? `Mostly from ${v.not_done.map((x) => `${x.exercise} (${x.session}, done ${x.done_in_weeks} of 4 weeks)`).join(", ")}: put it back, or move those sets to a session that happens.`
+        : "Add sets for this muscle, or lower the plan's target if the current amount is deliberate.",
+    });
+  }
+  // Plateaus, except for exercises mostly skipped (not done enough to judge) and
+  // plan names that share one JEFIT history (reported once).
+  const seen = new Set();
+  const names = [...new Set(plan.sessions.flatMap((ps) => ps.parts.flatMap((p) => p.exercises.map((e) => e.name))))];
+  for (const name of names) {
+    const history = exerciseHistoryIn(workouts, plan, name);
+    for (const p of plateausIn(history, { today })) {
+      if (skipped.has(`${p.session}:${name}`)) continue;
+      const recent = history.filter((h) => h.session === p.session).slice(0, 4).map((h) => ({ date: h.date, sets: h.sets }));
+      const same = `${p.session}:${JSON.stringify(recent)}`;
+      if (seen.has(same)) continue;
+      seen.add(same);
+      out.push({
+        key: `plateau:${p.session}:${name}`, kind: "plateau", title: `${name} (${p.session}): no gain over the last three workouts`,
+        evidence: { session: p.session, exercise: name, best_before: p.best_before, recent }, sample_size: recent.length,
+        uncertainty: "Three workouts over three weeks is a candidate threshold, not a rule; rest, order and sleep vary between workouts.",
+        proposed_action: "Look at rest times and exercise order first; a small load or rep-range change only if it continues. Holding steady can be deliberate.",
       });
     }
   }

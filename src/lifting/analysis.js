@@ -358,6 +358,50 @@ export function weekVolume(plan, workouts, today) {
   };
 }
 
+// Direct working sets per muscle, week by week, against what the plan sets each
+// week (the sum of every plan session's prescribed sets). Weeks are Mon–Sun and
+// only complete weeks are counted. For each muscle: planned per week, done each
+// week, and the planned exercises that weren't done (the usual cause of a gap).
+export function muscleVolumeVsPlan(plan, workouts, today, weeks = 4) {
+  const d = new Date(today + "T00:00:00Z");
+  const thisMonday = new Date(d - ((d.getUTCDay() + 6) % 7) * 86_400_000);
+  const mondays = Array.from({ length: weeks }, (_, i) => new Date(thisMonday - (i + 1) * 7 * 86_400_000).toISOString().slice(0, 10)).reverse();
+  const all = plan.sessions.flatMap((ps) => planExercises(ps).map((pe) => ({ ...pe, session: ps.name })));
+  const planned = new Map();
+  for (const pe of all) {
+    const m = muscleOf(pe.name);
+    if (m) planned.set(m, (planned.get(m) ?? 0) + (pe.sets_max ?? pe.sets ?? pe.sets_min ?? 0));
+  }
+  const done = new Map(), exDone = new Map();
+  for (const w of workouts) {
+    const i = mondays.findIndex((mon) => w.date >= mon && w.date <= new Date(Date.parse(mon) + 6 * 86_400_000).toISOString().slice(0, 10));
+    if (i < 0) continue;
+    const ps = classify(w, plan)?.session.name;
+    for (const je of w.exercises) {
+      const sets = workingSets(je).length;
+      if (!sets) continue;
+      const pe = all.find((x) => x.session === ps && matches(x, je.name)) ?? all.find((x) => matches(x, je.name));
+      const m = muscleOf(pe?.name ?? je.name);
+      if (!m) continue;
+      const row = done.get(m) ?? Array(weeks).fill(0);
+      row[i] += sets;
+      done.set(m, row);
+      if (pe) exDone.set(`${pe.session}:${pe.name}`, (exDone.get(`${pe.session}:${pe.name}`) ?? 0) + 1);
+    }
+  }
+  return [...planned].map(([muscle, perWeek]) => {
+    const byWeek = done.get(muscle) ?? Array(weeks).fill(0);
+    const total = byWeek.reduce((a, x) => a + x, 0);
+    return {
+      muscle, planned_per_week: perWeek, weeks: mondays.map((from, i) => ({ from, done: byWeek[i] })),
+      pct_of_plan: perWeek ? Math.round((total / (perWeek * weeks)) * 100) : null,
+      weeks_short: byWeek.filter((x) => x < perWeek * 0.7).length,
+      not_done: all.filter((pe) => muscleOf(pe.name) === muscle).map((pe) => ({ exercise: pe.name, session: pe.session, done_in_weeks: exDone.get(`${pe.session}:${pe.name}`) ?? 0 }))
+        .filter((x) => x.done_in_weeks < weeks),
+    };
+  });
+}
+
 // This week (Mon–Sun) against the weekly template: which plan sessions are done.
 export function weekAdherence(plan, sessions, today) {
   const d = new Date(today + "T00:00:00Z");

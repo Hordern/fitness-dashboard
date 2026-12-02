@@ -128,7 +128,7 @@ export async function exerciseDrilldown(name) {
     exercise: name,
     prescriptions: planEntries(plan, name).map((e) => ({ session: e.session, load_kg: e.load_kg ?? null, sets: e.sets_min === e.sets_max ? e.sets_max : `${e.sets_min}–${e.sets_max}`, reps: `${e.reps_min}–${e.reps_max}`, step_kg: e.step_kg ?? null })),
     method: "Estimated 1RM uses the Epley formula (weight × (1 + reps/30)) on working sets of 12 reps or fewer; warm-ups and drop sets are excluded. Rest is the time between logged sets.",
-    plateaus: plateausIn(history),
+    plateaus: plateausIn(history, { today: new Date().toLocaleDateString("en-CA", { timeZone: TZ }) }),
     history,
   };
 }
@@ -141,8 +141,8 @@ export async function workoutsSince(days, plan) {
 const planEntries = (plan, name) => (plan?.sessions ?? []).flatMap((ps) => ps.parts.flatMap((p) => p.exercises.map((e) => ({ ...e, session: ps.name }))))
   .filter((e) => e.name.toLowerCase() === String(name).toLowerCase());
 
-export const plateausIn = (history) => [...new Set(history.map((h) => h.session).filter(Boolean))]
-  .map((s) => plateau(history.filter((h) => h.session === s), s)).filter(Boolean);
+export const plateausIn = (history, opts = {}) => [...new Set(history.map((h) => h.session).filter(Boolean))]
+  .map((s) => plateau(history.filter((h) => h.session === s), s, opts)).filter(Boolean);
 
 // One exercise's workouts, newest first (pure: workouts already loaded).
 export function exerciseHistoryIn(workouts, plan, name) {
@@ -170,11 +170,12 @@ export function exerciseHistoryIn(workouts, plan, name) {
 // least `minDays` and none beat the best before them on top weight or reps at
 // that weight. A candidate to look at, not a verdict (v2 spec: three weeks is a
 // candidate threshold, not a rule).
-export function plateau(rows, session, { n = 3, minDays = 21 } = {}) {
+export function plateau(rows, session, { n = 3, minDays = 21, maxDays = 70, today = null } = {}) {
   if (rows.length < n + 1) return null;
   const recent = rows.slice(0, n), earlier = rows.slice(n);
   const span = (Date.parse(recent[0].date) - Date.parse(recent.at(-1).date)) / 86_400_000;
-  if (span < minDays) return null;
+  if (span < minDays || span > maxDays) return null; // too close together to judge, or too spread out to compare
+  if (today && (Date.parse(today) - Date.parse(recent[0].date)) / 86_400_000 > 21) return null; // not done lately: not a plateau
   const score = (h) => [h.top_kg ?? 0, h.reps_at_top ?? 0];
   const better = (a, b) => a[0] > b[0] || (a[0] === b[0] && a[1] > b[1]);
   const best = earlier.map(score).reduce((m, x) => (better(x, m) ? x : m), [0, 0]);

@@ -4,7 +4,7 @@ process.env.DATABASE_URL ??= "postgres://test@localhost/none"; // db.js needs on
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-const { analyseSession, joinParts, weekVolume, weekAdherence, workoutState } = await import("../src/lifting/analysis.js");
+const { analyseSession, joinParts, weekVolume, weekAdherence, workoutState, muscleVolumeVsPlan } = await import("../src/lifting/analysis.js");
 
 const ex = (name, jefit, load_kg, sets, reps_min, reps_max) => ({ name, jefit: [jefit], load_kg, step_kg: 2.5, sets_min: sets, sets_max: sets, reps_min, reps_max });
 const plan = {
@@ -164,4 +164,17 @@ test("a load raised after the workout isn't questioned as 'not attempted'", () =
   const live = analyseSession(today, raised, history).exercises.find((e) => e.exercise === "Close-grip bench");
   const frozen = byName("Close-grip bench");
   assert.notEqual(live.prescribed.load_kg, frozen.prescribed.load_kg); // the case recentLifting drops the question for
+});
+
+test("muscle volume vs plan: complete weeks only, gaps traced to the exercises not done", () => {
+  const v = muscleVolumeVsPlan(plan, history, "2026-12-09", 2); // weeks of 23 Nov and 30 Nov
+  const side = v.find((m) => m.muscle === "Side delts");
+  assert.equal(side.planned_per_week, 3);
+  assert.deepEqual(side.weeks.map((w) => w.done), [3, 3]); // lateral raise 25 Nov and 2 Dec
+  const tri = v.find((m) => m.muscle === "Triceps");
+  assert.equal(tri.planned_per_week, 12); // close-grip A + B, pushdown, overhead
+  assert.deepEqual(tri.weeks.map((w) => w.done), [12, 9]); // 23 Nov week: Arms A (6) + Arms B (6)
+  // Arms B was done once in the two weeks (28 Nov), credited to its own session, not to Arms A.
+  assert.equal(tri.not_done.find((x) => x.exercise === "Close-grip bench" && x.session === "Arms B").done_in_weeks, 1);
+  assert.equal(tri.not_done.some((x) => x.exercise === "Close-grip bench" && x.session === "Arms A"), false);
 });

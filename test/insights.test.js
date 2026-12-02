@@ -59,3 +59,12 @@ test("plateau: three workouts over three weeks with no gain is a candidate; any 
   assert.equal(plateau(gained, "Legs A"), null);
   assert.equal(plateau(flat.slice(0, 3), "Legs A"), null); // nothing earlier to compare with
 });
+
+test("plateau: an exercise not done in the last three weeks isn't a plateau; nor are workouts months apart", () => {
+  const row = (date, top_kg, reps_at_top) => ({ date, top_kg, reps_at_top });
+  const flat = [row("2026-12-01", 60, 8), row("2026-11-20", 60, 8), row("2026-11-10", 60, 7), row("2026-11-01", 60, 8)];
+  assert.equal(plateau(flat, "Legs A", { today: "2027-01-15" }), null);
+  const spread = [row("2026-12-01", 60, 8), row("2026-10-01", 60, 8), row("2026-08-01", 60, 7), row("2026-07-01", 60, 8)];
+  assert.equal(plateau(spread, "Legs A", { today: "2026-12-02" }), null);
+  assert.ok(plateau(flat, "Legs A", { today: "2026-12-02" }));
+});
