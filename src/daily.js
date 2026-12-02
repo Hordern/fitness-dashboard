@@ -13,7 +13,8 @@ import { reviewBlock } from "./coach/review.js";
 import { checkLifting } from "./lifting/coach.js";
 import { reviewLifting } from "./lifting/review.js";
 import { writeReading } from "./health/reading.js";
-import { bodyEvidence, interpret } from "./insights/interpret.js";
+import { activityContext, bodyEvidence, interpret } from "./insights/interpret.js";
+import { recoveryEvidence, trainingEvidence } from "./insights/context.js";
 import { activeMemory } from "./memory/store.js";
 import { detectActions } from "./actions/detect.js";
 import { skippable } from "./ai/runs.js";
@@ -26,11 +27,19 @@ await syncData();
 const today = localDate();
 await recordSync("reading", () => skippable(() => writeReading(today)));
 
-// Body-composition interpretation: Claude is called only when the evidence
-// (weigh-ins, trends, confirmed memory) has changed since the last one.
+// Contextual interpretation (body, recovery, training): Claude is called for a
+// topic only when its evidence has changed since the last one, within budget.
 await recordSync("interpret", async () => {
   const weights = await query(`select measured_at, weight_kg, fat_ratio, muscle_kg from weights where measured_at >= now() - interval '100 days' order by measured_at`);
-  return skippable(() => interpret(bodyEvidence(weights, await activeMemory(), localDayEnd(today))));
+  const activity = await activityContext(today);
+  const topics = [
+    bodyEvidence(weights, await activeMemory(), localDayEnd(today), activity),
+    await recoveryEvidence(today),
+    await trainingEvidence(today, activity),
+  ];
+  const out = [];
+  for (const e of topics) out.push(`${e.topic}: ${await skippable(() => interpret(e))}`);
+  return out.join("; ");
 });
 
 // Coach runs once a day: on the 7pm sync, or the 10pm one if 7pm failed.

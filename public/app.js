@@ -144,7 +144,21 @@ function metricCard({ title, icon, color, date, value, unit, viz, verdict, capti
 // Fitness → Today's intelligence: what the data shows (rules, always there),
 // then Claude's morning reading, labelled and dated, if there is one.
 const TONE_VAR = { good: "--ok", watch: "--warn", attention: "--attention", info: "--info" };
-function renderIntel(reading, today) {
+// A topic's evidence on demand (v1.4 R14-03): the rule lines, unknowns, then
+// Claude's interpretation of the same evidence if it's current.
+function contextDetail(title, ctx) {
+  if (!ctx?.rule_reading) return "";
+  const ai = ctx.ai, when = ai && new Date(ai.interpreted_at).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  return `<details class="ai-interp"><summary>${esc(title)}${ai?.current ? ` · Claude: ${esc(ai.confidence)} confidence` : ""}</summary>
+    <ul>${(ctx.rule_reading.lines ?? []).map((l) => `<li>${esc(l.charAt(0).toUpperCase() + l.slice(1))}</li>`).join("")}</ul>
+    ${ctx.unknown?.length ? `<div class="caption">Unknown: ${ctx.unknown.map(esc).join("; ")}.</div>` : ""}
+    ${ai?.current ? `<div class="caption" style="margin-top:8px">Claude's interpretation (${esc(when)}), hypotheses, not causes:</div>
+      <ul>${(ai.contributors ?? []).map((c) => `<li>${esc(c)}</li>`).join("")}</ul><p><b>Next:</b> ${esc(ai.next)}</p>${ai.question ? `<p class="caption">Worth knowing: ${esc(ai.question)}</p>` : ""}`
+      : ai ? `<div class="caption ai-stale">Claude's interpretation (${esc(when)}) is out of date: the evidence has changed since. It updates on the next sync, budget permitting.</div>` : ""}
+  </details>`;
+}
+
+function renderIntel(reading, today, context) {
   const lines = today?.lines ?? [];
   const current = reading?.date === todayIso();
   const body = reading && `<div class="reading-headline">${esc(reading.headline)}</div><p class="reading-body">${esc(reading.body)}</p>`;
@@ -156,6 +170,7 @@ function renderIntel(reading, today) {
         <div class="caption">Written ${esc(relDay(reading.date).toLowerCase())} from that day's data. Today's reading appears once today's readiness syncs.</div></details>`;
   $("intelCard").innerHTML = `<div class="card-head">${label("Today's intelligence", "spark", "--accent")}<span class="when">${today?.calculated_at ? `Calculated ${new Date(today.calculated_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}</span></div>
     ${lines.length ? `<ul class="intel-lines">${lines.map((l) => `<li style="--c: var(${TONE_VAR[l.tone] ?? "--info"})"><i aria-hidden="true"></i><span>${l.href ? `<a href="${l.href}">${esc(l.text)}</a>` : esc(l.text)}</span></li>`).join("")}</ul>` : '<div class="empty">No readings for today yet.</div>'}
+    ${contextDetail("Recovery detail", context?.recovery)}
     ${readingHtml}`;
 }
 
@@ -176,7 +191,7 @@ function renderDiscoverySummary(findings = []) {
     ${volume.length ? volume.slice(0, 3).map((g) => `<div class="finding-row">
         <div class="finding-top"><span>${esc(g.v.evidence?.muscle ?? g.v.title)}</span><b>${g.pct ?? "?"}% of planned sets</b></div>
         <div class="bar" role="img" aria-label="${g.pct}% of planned weekly sets, last 4 weeks"><span style="width: ${Math.min(100, g.pct ?? 0)}%"></span></div>
-        <div class="caption">${[g.related.length ? `${g.related.map((r) => `${esc(r.evidence.exercise)} skipped (${esc(r.evidence.session)}, ${r.evidence.missed_on?.length} of 4)`).join("; ")}` : "",
+        <div class="caption">${[g.related.length ? `${g.related.map((r) => `${esc(r.evidence.exercise)} skipped (${esc(r.evidence.session)}, ${r.evidence.missed_on?.length} of 4)${r.hold_status ? ` · <b>${esc(r.hold_status)}</b>` : ""}`).join("; ")}` : "",
           g.held.length ? `${g.held.map((h) => esc(h.exercise)).join(", ")} held on purpose` : ""].filter(Boolean).join(" · ") || "Last 4 weeks, direct working sets"}</div>
       </div>`).join("") : '<div class="empty">No volume gaps found.</div>'}
     ${kinds ? `<div class="caption">Also open: ${kinds}. Findings are patterns in the data to review, not verified deficits.</div>` : ""}`;
@@ -188,27 +203,33 @@ function renderBodySummary(b) {
   el.innerHTML = `<div class="card-head">${label("Body composition", "scale", "--weight")}<a class="when" href="#trends">Trends ›</a></div>
     ${w?.avg != null ? `<div class="metric-line"><span class="big">${w.avg.toFixed(1)}</span><span class="unit">kg</span>
       ${w.change != null ? `<span class="delta">${w.change > 0 ? "+" : w.change < 0 ? "−" : "±"}${Math.abs(w.change).toFixed(1)} kg</span>` : ""}</div>
-      <div class="caption">7-day average vs the 7 days before (${w.n} and ${w.prev_n} weigh-ins)</div>` : ""}
-    ${i ? `<p class="interp">${esc(i.composition ?? "")} ${esc(i.meaning ?? i.finding)}</p>${i.next ? `<div class="caption">${esc(i.next)}</div>` : ""}` : '<div class="empty">No weigh-ins yet.</div>'}
-    ${aiInterpretation(b?.ai)}`;
+      <div class="caption">7-day average vs the 7 days before (${w.n} and ${w.prev_n} days weighed${w.readings > w.n || w.prev_readings > w.prev_n ? `; ${w.readings + w.prev_readings - w.n - w.prev_n} extra same-day reading${w.readings + w.prev_readings - w.n - w.prev_n === 1 ? "" : "s"} averaged into ${w.readings + w.prev_readings - w.n - w.prev_n === 1 ? "its" : "their"} day` : ""})</div>` : ""}
+    ${i ? `<p class="interp"><b>${esc(i.conclusion)}</b></p>` : '<div class="empty">No weigh-ins yet.</div>'}
+    ${i && w?.avg != null ? bodyDetail(b) : ""}`;
 }
 
-// Claude's interpretation of the same evidence (cached by evidence hash). Shown
-// only while it matches today's data; the calculated reading above always stands.
-function aiInterpretation(ai) {
-  if (!ai) return "";
-  const when = new Date(ai.interpreted_at).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
-  if (!ai.current) return `<div class="caption ai-stale">Claude's interpretation (${esc(when)}) is out of date: the data has changed since. It updates on the next sync, budget permitting.</div>`;
-  return `<details class="ai-interp"><summary>Claude's interpretation <span class="caption">· ${esc(ai.confidence)} confidence · ${esc(when)}${ai.observed_until ? `, data to ${esc(new Date(ai.observed_until + "T12:00:00").toLocaleDateString("en-AU", { day: "numeric", month: "short" }))}` : ""}</span></summary>
-    <p>${esc(ai.finding)}</p>
-    ${ai.contributors?.length ? `<div class="caption">Possible contributors (hypotheses, not diagnoses):</div><ul>${ai.contributors.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
-    <p><b>Next:</b> ${esc(ai.next)}</p>
-    ${ai.question ? `<p class="caption">Worth knowing: ${esc(ai.question)}</p>` : ""}
+// The evidence behind the conclusion, on demand: composition, windows,
+// training, unknowns, then Claude's reading of the same evidence if current.
+function bodyDetail(b) {
+  const i = b.interpretation, ai = b.ai;
+  const when = ai && new Date(ai.interpreted_at).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  const act = b.activity;
+  const pair = (x, unit) => x ? `${Math.round(x.last_7_days)}${unit} in the last 7 days vs ${Math.round(x.weekly_avg_prior_21_days)}${unit}/week before` : "–";
+  return `<details class="ai-interp"><summary>Detail${ai?.current ? ` · Claude: ${esc(ai.confidence)} confidence` : ""}</summary>
+    <p>${esc(i.composition)}${i.meaning ? ` ${esc(i.meaning)}` : ""}</p>
+    ${b.windows ? `<div class="caption">Averages: ${b.windows.filter((x) => x.avg != null).map((x) => `${x.days} d ${x.avg.toFixed(1)} kg (${x.days_weighed} days weighed)`).join(" · ")}</div>` : ""}
+    ${act ? `<div class="caption">Training: gym ${pair(act.gym_working_sets, " sets")}; running ${pair(act.run_minutes, " min")}.${act.plan_changes_last_14_days?.length ? ` ${act.plan_changes_last_14_days.length} plan change${act.plan_changes_last_14_days.length === 1 ? "" : "s"} in 14 days.` : ""}</div>` : ""}
+    ${b.unknown?.length ? `<div class="caption">Unknown: ${b.unknown.map(esc).join("; ")}.</div>` : ""}
+    ${ai?.current ? `<div class="caption" style="margin-top:8px">Claude's interpretation (${esc(when)}), possible contributors, hypotheses not diagnoses:</div>
+      <ul>${(ai.contributors ?? []).map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+      <p><b>Next:</b> ${esc(ai.next)}</p>${ai.question ? `<p class="caption">Worth knowing: ${esc(ai.question)}</p>` : ""}`
+      : ai ? `<div class="caption ai-stale">Claude's interpretation (${esc(when)}) is out of date: the evidence has changed since. It updates on the next sync, budget permitting.</div>`
+      : `<p><b>Next:</b> ${esc(i.next)}</p>`}
   </details>`;
 }
 
 // Fitness → Training: today's and the next workout, done vs prescribed, active holds.
-function renderTrainingSummary(lifting) {
+function renderTrainingSummary(lifting, context) {
   const el = $("trainingSummary");
   if (!lifting?.plan) return (el.innerHTML = `<div class="card-head">${label("Training", "dumbbell", "--gym")}</div><div class="empty">No lifting plan yet.</div>`);
   const t = todayIso();
@@ -223,7 +244,8 @@ function renderTrainingSummary(lifting) {
     </div>
     ${holds.length ? `<div class="caption hold-note">Suspended on purpose: ${holds.map((h) => esc(h.exercise)).join(", ")}</div>` : ""}
     ${suggested.length ? `<div class="caption hold-note">Hold suggested, not confirmed: ${suggested.map((h) => esc(h.exercise)).join(", ")} (still in the plan until you review it in <a href="#coach">Coach</a>)</div>` : ""}
-    ${provisional ? `<div class="caption">${provisional} prescription${provisional === 1 ? " is" : "s are"} provisional (derived, not confirmed by you).</div>` : ""}`;
+    ${provisional ? `<div class="caption">${provisional} prescription${provisional === 1 ? " is" : "s are"} provisional (derived, not confirmed by you).</div>` : ""}
+    ${contextDetail("Training detail", context?.training)}`;
 }
 
 function renderHealth({ health, weights, insights }) {
@@ -1248,7 +1270,7 @@ function actionItem(a, { buttons = true } = {}) {
     </div>`;
 }
 
-function renderActions(c) {
+function renderActions(c, memoryEntries = []) {
   if (!c) return;
   const waiting = [...c.clarifications, ...c.decisions];
   // Grouped by what kind of decision it is, most urgent first; memory confirmations
@@ -1265,9 +1287,21 @@ function renderActions(c) {
       ${group(outcomes.length, "result of a change to look at", "results of changes to look at")}
       ${group(memory.length, "memory entry to confirm", "memory entries to confirm")}</ul>`;
   const section = (title, list, opts) => list.length ? `<h4 class="memory-kind">${title}</h4>${list.map((a) => actionItem(a, opts)).join("")}` : "";
+  // Memory: tick the ones to confirm (selective), or edit one before confirming it.
+  const entryFor = (a) => memoryEntries.find((m) => m.id === a.memory_id);
+  const memoryItem = (a) => { const m = entryFor(a); return `<div class="memory-pick">
+      <label class="pick"><input type="checkbox" class="memory-check" value="${a.id}"> <span class="sr-only">Select: ${esc(a.title)}</span></label>
+      <div>${actionItem(a)}${m ? `<details class="pause-form"><summary class="muted">Edit, then confirm…</summary>
+        <form data-edit-memory="${m.id}">
+          <label>Text <textarea name="text" maxlength="500" rows="2">${esc(m.text)}</textarea></label>
+          ${m.kind === "constraint" ? `<label>Holds exercises matching <input name="exercise" maxlength="80" value="${esc(m.exercise ?? "")}" placeholder="leave empty to hold nothing"></label>` : ""}
+          <label>Review on <input name="review_on" type="date" value="${esc(m.review_on ?? "")}"></label>
+          <button class="btn small" type="submit">Save and confirm</button>
+        </form></details>` : ""}</div></div>`; };
   const memorySection = memory.length ? `<details class="memory-batch"><summary><h4 class="memory-kind">Memory to confirm (${memory.length})</h4></summary>
-      <button class="btn small" id="confirmAllMemory">Confirm all ${memory.length}</button>
-      ${memory.map((a) => actionItem(a)).join("")}</details>` : "";
+      <div class="action-buttons"><button class="btn small" id="confirmSelectedMemory" disabled>Confirm selected</button>
+        <button class="btn small ghost" id="selectAllMemory">Select all ${memory.length}</button></div>
+      ${memory.map(memoryItem).join("")}</details>` : "";
   const recent = c.recent.map((a) => `<div class="change"><b>${esc(a.title)}</b> · ${esc(a.outcome ? a.outcome.replace("_", " ") : a.status)}${a.outcome_note ? ` · ${esc(a.outcome_note)}` : ""}</div>`).join("");
   $("actionCentre").innerHTML = `
     <div class="card-head">${label("Action centre", "spark", "--accent")}<span class="when">${waiting.length ? `${waiting.length} waiting` : "nothing waiting"}</span></div>
@@ -1278,11 +1312,23 @@ function renderActions(c) {
     ${section("Watching", c.monitoring)}
     ${!waiting.length && !c.monitoring.length ? '<div class="empty">Nothing needs you right now.</div>' : ""}
     ${recent ? `<details class="changes"><summary>Recently decided (${c.recent.length})</summary>${recent}</details>` : ""}`;
-  const all = $("confirmAllMemory");
-  if (all) all.onclick = async () => {
-    all.disabled = true;
-    try { const r = await coachApi("/actions/confirm-memory", "POST", { ids: memory.map((a) => a.id) }); if (r.held?.length) alert(`${r.held.length} constraint(s) that hold an exercise were left to confirm one by one.`); location.reload(); }
-    catch (err) { alert(err.message); all.disabled = false; }
+  const checks = () => [...document.querySelectorAll(".memory-check")];
+  const confirmSel = $("confirmSelectedMemory"), selAll = $("selectAllMemory");
+  const refresh = () => { const n = checks().filter((c) => c.checked).length; if (confirmSel) { confirmSel.disabled = !n; confirmSel.textContent = n ? `Confirm ${n} selected` : "Confirm selected"; } };
+  checks().forEach((c) => (c.onchange = refresh));
+  if (selAll) selAll.onclick = () => { const on = !checks().every((c) => c.checked); checks().forEach((c) => (c.checked = on)); refresh(); };
+  if (confirmSel) confirmSel.onclick = async () => {
+    confirmSel.disabled = true;
+    const ids = checks().filter((c) => c.checked).map((c) => Number(c.value));
+    try { const r = await coachApi("/actions/confirm-memory", "POST", { ids }); if (r.held?.length) alert(`${r.held.length} constraint(s) that hold an exercise were left to confirm one by one.`); location.reload(); }
+    catch (err) { alert(err.message); refresh(); }
+  };
+  $("actionCentre").onsubmit = async (e) => {
+    const f = e.target.closest("[data-edit-memory]");
+    if (!f) return;
+    e.preventDefault();
+    try { await coachApi(`/memory/${f.dataset.editMemory}/edit-confirm`, "POST", Object.fromEntries(new FormData(f))); location.reload(); }
+    catch (err) { alert(err.message); }
   };
   $("actionCentre").onclick = async (e) => {
     const b = e.target.closest("[data-decide]");
@@ -1297,7 +1343,7 @@ function renderActions(c) {
 // Confirmed goals from the shared memory, with the target, baseline and
 // success measure Daniel sets. Nothing is assumed: no target means none shown.
 
-function renderGoals(memory = [], { values = {}, measures = {} } = {}) {
+function renderGoals(memory = [], { values = {}, measures = {}, areas = {}, numeric = [] } = {}) {
   const goals = memory.filter((m) => m.kind === "goal" && m.confirmed_at);
   const card = $("goalsCard");
   // No confirmed goal: a prompt, not an empty card or an invented target.
@@ -1307,25 +1353,45 @@ function renderGoals(memory = [], { values = {}, measures = {} } = {}) {
       <div class="caption">No measurable goals yet.${suggested ? ` ${suggested} suggested goal${suggested === 1 ? " is" : "s are"} waiting in <a href="#coach">Coach › Action centre</a>: confirm, then set a target and a review date here.` : " Add one in Coach › Shared memory."}</div>`;
     return;
   }
-  card.innerHTML = `<div class="card-head">${label("Goals", "spark", "--accent")}<span class="when">${goals.length}</span></div>
-    ${goals.map((g) => `<div class="goal">
+  // Body composition, strength, running and recovery goals kept apart.
+  const byArea = new Map();
+  for (const g of goals) { const a = areas[g.measure] ?? "Other"; byArea.set(a, [...(byArea.get(a) ?? []), g]); }
+  const goalHtml = (g) => {
+    const now = values[g.id], isNum = numeric.includes(g.measure), pct = now?.progress_pct;
+    return `<div class="goal">
       <div>${esc(g.text)}</div>
-      ${g.measure ? `<div class="goal-now"><span class="muted">${esc(measures[g.measure] ?? g.measure)}</span> <b>${values[g.id] ? esc(values[g.id].value) : "no data yet"}</b></div>` : ""}
-      <div class="caption">${[g.target && `Target: ${esc(g.target)}`, g.baseline && `Baseline: ${esc(g.baseline)}`, g.success_criteria && `Success: ${esc(g.success_criteria)}`, g.review_on && `Review ${fmtShort(g.review_on)}`].filter(Boolean).join(" · ") || "No measurable target set"}</div>
-      <details class="pause-form"><summary class="muted">${g.target ? "Edit" : "Set a target"}…</summary>
+      ${g.measure ? `<div class="goal-now"><span class="muted">${esc(measures[g.measure] ?? g.measure)}</span> <b>${now ? esc(now.value) : "no data yet"}</b></div>` : ""}
+      ${pct != null ? `<div class="bar" role="img" aria-label="${pct}% of the way from baseline ${esc(g.baseline)} to target ${esc(g.target)}"><span style="width: ${Math.max(0, Math.min(100, pct))}%"></span></div>
+        <div class="caption">${pct}% of the way from ${esc(g.baseline)} to ${esc(g.target)}${pct < 0 ? " (moved away from the target)" : ""}</div>` : ""}
+      <div class="caption">${[g.target && `Target: ${esc(g.target)}`, g.baseline && `Baseline: ${esc(g.baseline)}`, g.success_criteria && `Success: ${esc(g.success_criteria)}`, g.review_on && `Review ${fmtShort(g.review_on)}${g.review_on <= todayIso() ? " (due)" : ""}`].filter(Boolean).join(" · ") || "No measurable target set"}</div>
+      <details class="pause-form"><summary class="muted">${g.target ? "Revise" : "Set a target"}…</summary>
         <form data-goal="${g.id}">
           <label>Measured by <select name="measure"><option value="">(none)</option>${Object.entries(measures).map(([k, l]) => `<option value="${k}"${g.measure === k ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
-          <label>Target <input name="target" maxlength="200" value="${esc(g.target ?? "")}" placeholder="e.g. 3 runs a week for 8 weeks"></label>
-          <label>Baseline <input name="baseline" maxlength="200" value="${esc(g.baseline ?? "")}" placeholder="where it stands now"></label>
+          <label>Target <input name="target" maxlength="200" value="${esc(g.target ?? "")}" ${isNum ? 'inputmode="decimal" placeholder="a number in the measure\'s unit"' : 'placeholder="e.g. 3 runs a week for 8 weeks"'}></label>
+          <label>Baseline <input name="baseline" maxlength="200" value="${esc(g.baseline ?? "")}" ${isNum ? 'inputmode="decimal" placeholder="where it stands now, as a number"' : 'placeholder="where it stands now"'}></label>
           <label>Success looks like <input name="success_criteria" maxlength="200" value="${esc(g.success_criteria ?? "")}"></label>
           <label>Review on <input name="review_on" type="date" value="${esc(g.review_on ?? "")}"></label>
+          <div class="caption">Numeric measures need numbers for target and baseline, so progress is calculated.</div>
           <button class="btn" type="submit">Save</button>
         </form></details>
-    </div>`).join("")}`;
+      <details class="pause-form"><summary class="muted">Close goal…</summary>
+        <form data-close="${g.id}">
+          <label>Outcome <select name="outcome"><option value="achieved">Achieved</option><option value="not_achieved">Not achieved</option><option value="dropped">Dropped</option></select></label>
+          <label>Note <input name="note" maxlength="200" placeholder="optional"></label>
+          <button class="btn" type="submit">Close goal</button>
+        </form></details>
+    </div>`;
+  };
+  card.innerHTML = `<div class="card-head">${label("Goals", "spark", "--accent")}<span class="when">${goals.length}</span></div>
+    ${[...byArea].map(([area, list]) => `<h4 class="memory-kind">${esc(area)}</h4>${list.map(goalHtml).join("")}`).join("")}`;
   card.onsubmit = async (e) => {
     e.preventDefault();
-    await coachApi(`/memory/${e.target.dataset.goal}/goal`, "POST", Object.fromEntries(new FormData(e.target)));
-    location.reload();
+    const f = e.target, data = Object.fromEntries(new FormData(f));
+    try {
+      if (f.dataset.close) await coachApi(`/memory/${f.dataset.close}/close`, "POST", data);
+      else await coachApi(`/memory/${f.dataset.goal}/goal`, "POST", data);
+      location.reload();
+    } catch (err) { alert(err.message); }
   };
 }
 
@@ -1694,14 +1760,14 @@ async function main() {
   renderStatus(data.status);
   renderCheckin(data.checkins ?? []);
   renderAlerts(data.alerts);
-  renderIntel(data.reading, data.today);
+  renderIntel(data.reading, data.today, data.context);
   renderDiscoverySummary(data.findings);
   renderBodySummary(data.body);
-  renderTrainingSummary(data.lifting);
+  renderTrainingSummary(data.lifting, data.context);
   renderHealth(data);
   renderNote(data.note, data.planChanges ?? []);
   renderMemory(data.memory);
-  renderActions(data.actions);
+  renderActions(data.actions, data.memory);
   renderGoals(data.memory, data.goals);
   renderDiscovery(data.findings, data.experiments);
   renderBody(data.body);

@@ -130,9 +130,12 @@ to review. The rules for proposals:
    > Cable row at 55 kg: every prescribed set within the rep range in the next
    > two Back B workouts
 
-5. **Outcome.** After two more Back B workouts, the outcome check reads their
-   frozen checks and records `achieved`, `not_achieved` or `inconclusive`. A
-   results review is proposed, linked back to the decision by `parent_id`.
+5. **Outcome.** The outcome check reads the frozen checks of the next attempts
+   at 55 kg and records `successful` (two attempts, both in range),
+   `unsuccessful` (two attempts, neither in range), `not_attempted` (workouts
+   without trying the load), `deferred` (the exercise is held) or
+   `inconclusive`. A results review is proposed, linked back to the decision by
+   `parent_id`.
 
 From any plan value, you can walk back: plan change → action → evidence →
 frozen check → logged sets.
@@ -141,6 +144,12 @@ frozen check → logged sets.
 
 - **Outcome reviews** close the loop on every load change, automatic or
   approved.
+- **Contextual interpretation** (`src/insights/interpret.js`, `context.js`):
+  for body composition, recovery and training, code builds one evidence object
+  (dated values, sample counts, uncertainty, coverage, confirmed memory, and
+  what's unknown) and writes a rule conclusion. Claude interprets the same
+  object only when its hash changes, within the daily budget, and the page
+  shows that interpretation only while it still matches the evidence.
 - **Discovery** (weekly, `src/discovery/`) looks for patterns with explicit
   thresholds: muscles under 70% of planned weekly sets in at least 3 of 4
   weeks, exercises skipped repeatedly, plateaus (no progress over 3+ sessions

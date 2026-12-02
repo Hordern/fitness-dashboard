@@ -18,12 +18,12 @@ import { latestReading } from "./health/reading.js";
 import { liftingWorkbook } from "./lifting/workbook.js";
 import { mountAuth, requireAuth } from "./auth.js";
 import { ask, closeChat, latestChat } from "./coach/ask.js";
-import { activeMemory, addMemory, confirmMemory, holdFor, retireMemory, updateGoal } from "./memory/store.js";
-import { bodyComposition, bodyInterpretation } from "./insights/body.js";
+import { activeMemory, addMemory, closeGoal, confirmMemory, editAndConfirm, holdFor, retireMemory, updateGoal } from "./memory/store.js";
 import { todaySummary } from "./insights/today.js";
-import { bodyEvidence, cachedInterpretation } from "./insights/interpret.js";
+import { activityContext, bodyEvidence, cachedInterpretation } from "./insights/interpret.js";
+import { recoveryEvidence, trainingEvidence } from "./insights/context.js";
 import { crossInsights } from "./insights/cross.js";
-import { GOAL_MEASURES, goalValue } from "./insights/goals.js";
+import { GOAL_AREAS, GOAL_MEASURES, NUMERIC_MEASURES, goalProgress, goalValue } from "./insights/goals.js";
 import { adminReport } from "./admin/report.js";
 import { exerciseDrilldown } from "./lifting/session-detail.js";
 import { judgeFinding, openFindings, runDiscovery } from "./discovery/findings.js";
@@ -122,36 +122,61 @@ app.get("/api/dashboard", async (_req, res, next) => {
       recentCheckins(7),
       query(`select date::text, flags, actions from readiness order by date desc limit 1`),
     ]);
-    const [lifting, insights, memory, actions, lastOk, [todaysRun]] = await Promise.all([liftingSummary(), healthInsights(), activeMemory(), actionCentre(),
+    // Everything below is independent: one round of parallel queries. Activity
+    // and strength are computed once and shared by the body, goal and training views.
+    const today = localDate();
+    const [lifting, insights, memory, actions, lastOk, [todaysRun], activity, cross, alertList, progress, reading, findings, experiments] = await Promise.all([
+      liftingSummary(), healthInsights(), activeMemory(), actionCentre(),
       query(`select source, max(finished_at) filter (where ok) as last_ok from sync_runs where source = any($1) group by source`, [SOURCES]),
-      query(`select run_type, planned_min, status from plan_days where date = $1`, [localDate()])]);
+      query(`select run_type, planned_min, status from plan_days where date = $1`, [today]),
+      activityContext(today), crossInsights(today), alerts(), blockProgress(runningBlock), latestReading(), openFindings(), listExperiments()]);
+    const [context, goalView] = await Promise.all([contextData(today, activity, cross), goalData({ weights, health, runs, memory, activity, cross })]);
     res.json({
-      config: DASHBOARD, alerts: await alerts(), weeks, days, health, weights, runs, recent, gym, note: note[0] ?? null, syncs,
+      config: DASHBOARD, alerts: alertList, weeks, days, health, weights, runs, recent, gym, note: note[0] ?? null, syncs,
       gymPlan, gymLastDone: Object.fromEntries(lastByDay.map((r) => [r.name, r.last])), block, runningBlock, planChanges, liftingPlan, status, checkins, readiness: readiness ?? null,
-      blockProgress: await blockProgress(runningBlock),
-      lifting, insights, memory, actions,
-      reading: await latestReading(),
-      today: todaySummary({ insights, actions, memory, holds: lifting?.holds ?? [], syncs: lastOk, week: lifting?.week ?? [], run: todaysRun ?? null, today: localDate() }),
-      ...(await goalData({ weights, health, runs })),
-      findings: await openFindings(),
-      experiments: { list: await listExperiments(), measures: Object.fromEntries(Object.entries(MEASURES).map(([k, m]) => [k, m.label])) },
+      blockProgress: progress,
+      lifting, insights, memory, actions, reading, context,
+      today: todaySummary({ insights, actions, memory, holds: lifting?.holds ?? [], syncs: lastOk, week: lifting?.week ?? [], run: todaysRun ?? null, today }),
+      ...goalView,
+      findings: labelHolds(findings, lifting),
+      experiments: { list: experiments, measures: Object.fromEntries(Object.entries(MEASURES).map(([k, m]) => [k, m.label])) },
     });
   } catch (err) {
     next(err);
   }
 });
 
+// Recovery and training: the rule reading and Claude's cached interpretation
+// of the same evidence (shown only while current).
+async function contextData(today, activity, cross) {
+  const [recovery, training] = await Promise.all([recoveryEvidence(today), trainingEvidence(today, activity, cross)]);
+  const view = async (e) => ({ rule_reading: e.rule_reading, unknown: e.unknown, observed_until: e.observed_until, ai: await cachedInterpretation(e) });
+  const [r, t] = await Promise.all([view(recovery), view(training)]);
+  return { recovery: r, training: t };
+}
+
+// Discovery findings say whether the exercise behind them is held (confirmed
+// constraint) or has a hold suggested (not confirmed), so a deliberate gap isn't
+// read as an omission and an unreviewed one is visible (v1.4 R14-06).
+function labelHolds(findings, lifting) {
+  const status = (name) => !name ? null : holdFor(lifting?.holds ?? [], name) ? "held" : holdFor(lifting?.suggested_holds ?? [], name) ? "hold suggested" : null;
+  return findings.map((f) => ({ ...f, hold_status: status(f.evidence?.exercise) }));
+}
+
 // Body composition, cross-source patterns and each goal's current value.
-async function goalData({ weights, health, runs }) {
+async function goalData({ weights, health, runs, memory, activity, cross }) {
   const now = localDayEnd(localDate());
-  const memory = await activeMemory();
-  const body = bodyComposition(weights, now);
-  body.interpretation = bodyInterpretation(body);
-  body.ai = await cachedInterpretation(bodyEvidence(weights, memory, now)); // shown only while `current`
-  const cross = await crossInsights(localDate());
-  const gymDays = (await query(`select distinct date::text as d from gym_sessions where date > current_date - 28`)).map((r) => r.d);
+  // The card and Claude read the same evidence object (v1.4 R14-02).
+  const evidence = bodyEvidence(weights, memory, now, activity);
+  const body = { ...evidence.body, interpretation: evidence.rule_reading, windows: evidence.weight_windows, activity: evidence.activity, unknown: evidence.unknown };
+  const [ai, gymRows] = await Promise.all([cachedInterpretation(evidence), query(`select distinct date::text as d from gym_sessions where date > current_date - 28`)]);
+  body.ai = ai; // shown only while `current`
+  const gymDays = gymRows.map((r) => r.d);
   const goals = Object.fromEntries(memory.filter((m) => m.kind === "goal" && m.measure).map((m) => [m.id, goalValue(m.measure, { body, health, runs, gymDays, cross })]));
-  return { body, cross, goals: { values: goals, measures: GOAL_MEASURES } };
+  for (const g of memory.filter((m) => m.kind === "goal" && m.measure)) {
+    if (goals[g.id]) goals[g.id].progress_pct = goalProgress(g.baseline, g.target, goals[g.id].number);
+  }
+  return { body, cross, goals: { values: goals, measures: GOAL_MEASURES, areas: GOAL_AREAS, numeric: NUMERIC_MEASURES } };
 }
 
 // Only usable until Withings is connected, so a visitor can't swap in their own
@@ -255,6 +280,14 @@ app.post("/api/coach/memory/:id/confirm", handle(async (req) => {
   return row;
 }));
 app.post("/api/coach/memory/:id/goal", handle((req) => updateGoal(Number(req.params.id), req.body ?? {})));
+app.post("/api/coach/memory/:id/close", handle((req) => closeGoal(Number(req.params.id), req.body ?? {})));
+// Edit a coach's suggestion, then confirm it (the suggestion is kept, retired and linked).
+app.post("/api/coach/memory/:id/edit-confirm", handle(async (req) => {
+  const { text, exercise, review_on } = req.body ?? {};
+  const row = await editAndConfirm(Number(req.params.id), { text, ...(exercise !== undefined ? { exercise } : {}), ...(review_on !== undefined ? { review_on } : {}) });
+  await closeForMemory(Number(req.params.id), "Edited and confirmed in Shared memory");
+  return row;
+}));
 app.post("/api/coach/memory/:id/retire", handle(async (req) => {
   const r = await retireMemory(Number(req.params.id));
   await closeForMemory(r.retired, "Dropped in Shared memory");

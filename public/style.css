@@ -458,3 +458,8 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 .ai-stale { margin-top: 10px; }
 .intel-history { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
 .intel-history summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+.memory-pick { display: flex; gap: 10px; align-items: flex-start; }
+.memory-pick > div { flex: 1; min-width: 0; }
+.memory-pick .pick { padding-top: 14px; }
+.memory-pick input[type="checkbox"] { width: 18px; height: 18px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

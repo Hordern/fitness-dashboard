@@ -11,6 +11,7 @@
 // rules engine and src/plan/store.js (a running pause is the structured constraint).
 
 import { query } from "../db.js";
+import { GOAL_MEASURES, NUMERIC_MEASURES } from "../insights/goals.js";
 
 export const KINDS = ["goal", "constraint", "observation", "preference", "decision"];
 export const AREAS = ["all", "running", "lifting", "health"];
@@ -85,12 +86,48 @@ export async function confirmMemory(id) {
 export async function updateGoal(id, { target, baseline, success_criteria, measure, review_on }) {
   const v = (x) => (x == null ? null : String(x).trim().slice(0, 200) || null);
   if (review_on && !/^\d{4}-\d{2}-\d{2}$/.test(review_on)) throw new Error("Review date must be YYYY-MM-DD");
+  if (measure && !GOAL_MEASURES[measure]) throw new Error(`Unknown measure "${measure}"`);
+  // A numeric measure needs numeric targets, so progress is calculated, never read from prose.
+  if (NUMERIC_MEASURES.includes(measure)) for (const [name, x] of [["Target", target], ["Baseline", baseline]]) {
+    if (v(x) != null && !Number.isFinite(Number(v(x)))) throw new Error(`${name} must be a number in the measure's unit (${GOAL_MEASURES[measure]})`);
+  }
   const [row] = await query(
     `update coach_memory set target = $2, baseline = $3, success_criteria = $4, measure = $5, review_on = $6
      where id = $1 and kind = 'goal' and retired_at is null returning ${COLUMNS}`,
     [id, v(target), v(baseline), v(success_criteria), v(measure), review_on || null]);
   if (!row) throw new Error("No such active goal");
   return row;
+}
+
+// Closes a goal with its outcome: the goal is retired and a confirmed decision
+// records what happened, so the history says how it ended.
+export const GOAL_OUTCOMES = { achieved: "achieved", not_achieved: "not achieved", dropped: "dropped" };
+export async function closeGoal(id, { outcome, note = null }) {
+  if (!GOAL_OUTCOMES[outcome]) throw new Error(`Outcome must be one of ${Object.keys(GOAL_OUTCOMES).join(", ")}`);
+  const [goal] = await query(`select ${COLUMNS} from coach_memory where id = $1 and kind = 'goal' and retired_at is null`, [id]);
+  if (!goal) throw new Error("No such active goal");
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: process.env.TZ ?? "Australia/Melbourne" });
+  const text = `Goal closed (${GOAL_OUTCOMES[outcome]}): ${goal.text}${goal.target ? ` (target ${goal.target})` : ""}${note ? `. ${String(note).trim().slice(0, 200)}` : ""}`;
+  const decision = await addMemory({ kind: "decision", text, applies_to: goal.applies_to, event_date: today, observed_on: today }, { source: "Daniel (dashboard)", confirmed: true });
+  await query(`update coach_memory set retired_at = now(), superseded_by = $2 where id = $1`, [id, decision.id]);
+  return { closed: id, outcome, decision: decision.id };
+}
+
+// Edit a suggested entry, then confirm it: the edited text is saved as a new
+// confirmed entry that replaces the suggestion (kept, retired, linked).
+export async function editAndConfirm(id, entry) {
+  const [old] = await query(`select ${COLUMNS} from coach_memory where id = $1 and retired_at is null`, [id]);
+  if (!old) throw new Error("No such active entry");
+  const edited = { kind: old.kind, applies_to: old.applies_to, event_date: old.event_date, observed_on: old.observed_on, review_on: old.review_on, exercise: old.exercise, ...entry };
+  const unchanged = String(edited.text ?? "").trim() === old.text && (edited.exercise || null) === (old.exercise || null) && (edited.review_on || null) === (old.review_on || null);
+  if (unchanged) return confirmMemory(id);
+  // The edited text matches another active entry: confirm that one and retire the suggestion.
+  const [dup] = await query(`select id from coach_memory where retired_at is null and id <> $1 and lower(text) = lower($2)`, [id, String(edited.text ?? "").trim()]);
+  if (dup) {
+    await query(`update coach_memory set retired_at = now(), superseded_by = $2 where id = $1 and retired_at is null`, [id, dup.id]);
+    return confirmMemory(dup.id);
+  }
+  return addMemory(edited, { source: "Daniel (dashboard, edited)", confirmed: true, replaces: id });
 }
 
 export async function retireMemory(id) {

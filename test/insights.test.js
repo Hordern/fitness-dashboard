@@ -73,12 +73,13 @@ test("plateau: an exercise not done in the last three weeks isn't a plateau; nor
 const { bodyInterpretation } = await import("../src/insights/body.js");
 const { todaySummary } = await import("../src/insights/today.js");
 
-test("+0.8 kg with no clear body-fat change: never claims fat gain", () => {
+test("+0.8 kg with no clear body-fat change: never claims fat gain, and 'no clear change' isn't proof of none", () => {
   const r = bodyInterpretation({ weight_7d: { avg: 82.3, n: 7, prev_avg: 81.5, prev_n: 8, change: 0.8 },
     fat_30d: { enough: true, verdict: "no clear change", change: 0.3, margin: 0.9, n: 20 }, muscle_90d: { enough: true, verdict: "no clear change", n: 60 } });
-  assert.match(r.finding, /82\.3 kg 7-day average, \+0\.8 kg vs the 7 days before \(7 and 8 weigh-ins\)/);
-  assert.match(r.meaning, /doesn't show fat gain/);
-  assert.doesNotMatch(`${r.finding} ${r.meaning} ${r.next}`, /you (have )?gained fat|fat gain of/i);
+  assert.match(r.finding, /82\.3 kg 7-day average, \+0\.8 kg vs the 7 days before \(7 and 8 days weighed\)/);
+  assert.equal(r.conclusion, "Weight up 0.8 kg on the week; this alone doesn't show fat gain.");
+  assert.match(r.composition, /not proof of none/);
+  assert.doesNotMatch(Object.values(r).join(" "), /you (have )?gained fat|fat gain of|no fat (gain|change)/i);
   assert.equal(r.confidence, "low");
 });
 

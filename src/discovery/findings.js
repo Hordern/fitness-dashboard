@@ -172,9 +172,12 @@ async function outcomesCandidate() {
   if (total < 3) return [];
   const by = Object.fromEntries(rows.map((r) => [r.outcome, r.n]));
   return [{
-    key: "outcomes", kind: "recommendation_outcome", title: `Changes in the last 90 days: ${by.achieved ?? 0} worked, ${by.not_achieved ?? 0} didn't, ${by.inconclusive ?? 0} unclear`,
-    evidence: by, sample_size: total, uncertainty: "Each outcome is judged on the next two comparable workouts only.",
-    proposed_action: (by.not_achieved ?? 0) > (by.achieved ?? 0) ? "Load steps may be too big; consider smaller steps." : null,
+    // Outcome words since v1.2 (src/actions/detect.js loadChangeOutcome). Not
+    // attempted and deferred are not failures, so they're counted apart.
+    key: "outcomes", kind: "recommendation_outcome",
+    title: `Changes in the last 90 days: ${by.successful ?? 0} worked, ${by.unsuccessful ?? 0} didn't, ${by.inconclusive ?? 0} unclear, ${by.not_attempted ?? 0} not tried${by.deferred ? `, ${by.deferred} deferred` : ""}`,
+    evidence: by, sample_size: total, uncertainty: "Each outcome is judged on the next two attempts at the new load only.",
+    proposed_action: (by.unsuccessful ?? 0) > (by.successful ?? 0) ? "Load steps may be too big; consider smaller steps." : null,
   }];
 }
 

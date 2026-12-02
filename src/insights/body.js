@@ -21,28 +21,50 @@ export function trend(points) {
 
 const r = (v, dp = 1) => Math.round(v * 10 ** dp) / 10 ** dp;
 
-function periodTrend(weights, key, days, now, scale = 1) {
-  const since = now - days * DAY;
-  const pts = weights.filter((w) => w[key] != null && Date.parse(w.measured_at) >= since)
-    .map((w) => ({ x: (Date.parse(w.measured_at) - since) / DAY, y: Number(w[key]) * scale }));
+const TZ = process.env.TZ ?? "Australia/Melbourne";
+const localDay = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: TZ });
+
+// One reading per local day: the mean of that day's weigh-ins, so a day with
+// three weigh-ins doesn't count three times (v1.4 R14-02). `n` is how many
+// readings the day had. `t` is noon of that day, for trends.
+export function dailyMeans(weights) {
+  const days = new Map();
+  for (const w of weights) {
+    const d = localDay(Date.parse(w.measured_at));
+    days.set(d, [...(days.get(d) ?? []), w]);
+  }
+  const mean = (ws, k) => { const v = ws.map((w) => w[k]).filter((x) => x != null).map(Number); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  return [...days].sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, ws]) => ({
+    date, t: Date.parse(date + "T12:00:00Z"), n: ws.length,
+    weight_kg: mean(ws, "weight_kg"), fat_ratio: mean(ws, "fat_ratio"), muscle_kg: mean(ws, "muscle_kg"),
+  }));
+}
+
+function periodTrend(days, key, span, now, unit) {
+  const since = now - span * DAY;
+  const pts = days.filter((d) => d[key] != null && d.t >= since).map((d) => ({ x: (d.t - since) / DAY, y: d[key] }));
   const t = trend(pts);
-  if (!t) return { days, n: pts.length, enough: false };
-  const change = t.slope * days, margin = 2 * t.se * days;
+  if (!t) return { days: span, n: pts.length, unit, enough: false };
+  const change = t.slope * span, margin = 2 * t.se * span;
   return {
-    days, n: t.n, enough: true, change: r(change, 2), margin: r(margin, 2), reading_sd: r(t.sd, 2),
+    days: span, n: t.n, unit, enough: true, change: r(change, 2), margin: r(margin, 2), reading_sd: r(t.sd, 2),
     verdict: Math.abs(change) <= margin ? "no clear change" : change > 0 ? "rising" : "falling",
   };
 }
 
+// Weight averages are rounded to 0.1 kg first and changes are the difference of
+// the rounded averages, so every view shows the same numbers.
 export function bodyComposition(weights, now = Date.now()) {
-  const inDays = (from, to) => weights.filter((w) => { const t = Date.parse(w.measured_at); return t > now - from * DAY && t <= now - to * DAY; });
-  const avg = (ws) => (ws.length ? r(ws.reduce((a, w) => a + Number(w.weight_kg), 0) / ws.length, 2) : null);
+  const days = dailyMeans(weights);
+  const inDays = (from, to) => days.filter((d) => d.t > now - from * DAY && d.t <= now - to * DAY);
+  const avg = (ds) => (ds.length ? r(ds.reduce((a, d) => a + d.weight_kg, 0) / ds.length, 1) : null);
   const last7 = inDays(7, 0), prev7 = inDays(14, 7);
   return {
-    weight_7d: { avg: avg(last7), n: last7.length, prev_avg: avg(prev7), prev_n: prev7.length,
-      change: avg(last7) != null && avg(prev7) != null ? r(avg(last7) - avg(prev7), 2) : null },
-    fat_30d: periodTrend(weights, "fat_ratio", 30, now),       // percentage points
-    muscle_90d: periodTrend(weights, "muscle_kg", 90, now),    // kg
+    weight_7d: { avg: avg(last7), n: last7.length, prev_avg: avg(prev7), prev_n: prev7.length, unit: "kg", counted: "days weighed (daily mean)",
+      readings: last7.reduce((a, d) => a + d.n, 0), prev_readings: prev7.reduce((a, d) => a + d.n, 0),
+      change: avg(last7) != null && avg(prev7) != null ? r(avg(last7) - avg(prev7), 1) : null },
+    fat_30d: periodTrend(days, "fat_ratio", 30, now, "percentage points"),
+    muscle_90d: periodTrend(days, "muscle_kg", 90, now, "kg"),
   };
 }
 
@@ -51,21 +73,21 @@ export function bodyComposition(weights, now = Date.now()) {
 // gain or loss, and explanations are possibilities, not diagnoses.
 export function bodyInterpretation(b) {
   const w = b?.weight_7d, fat = b?.fat_30d, muscle = b?.muscle_90d;
-  if (!w || w.avg == null) return { finding: "No weigh-ins in the last 7 days.", next: "Weigh in to see the trend." };
+  if (!w || w.avg == null) return { conclusion: "No weigh-ins in the last 7 days.", finding: "No weigh-ins in the last 7 days.", next: "Weigh in to see the trend.", confidence: null };
   const sign = (v) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(1)}`;
-  const change = w.change != null && w.prev_n
-    ? `${w.avg.toFixed(1)} kg 7-day average, ${sign(w.change)} kg vs the 7 days before (${w.n} and ${w.prev_n} weigh-ins).`
-    : `${w.avg.toFixed(1)} kg 7-day average (${w.n} weigh-ins; not enough the week before to compare).`;
+  const finding = w.change != null && w.prev_n
+    ? `${w.avg.toFixed(1)} kg 7-day average, ${sign(w.change)} kg vs the 7 days before (${w.n} and ${w.prev_n} days weighed).`
+    : `${w.avg.toFixed(1)} kg 7-day average (${w.n} days weighed; not enough the week before to compare).`;
   const word = (t) => (!t?.enough ? "not enough readings" : t.verdict);
-  const comp = `Body fat (30 days): ${word(fat)}. Muscle mass (90 days): ${word(muscle)}.`;
+  const composition = `Body fat (30 days): ${word(fat)}. Muscle mass (90 days): ${word(muscle)}. Scale estimates are rough: "no clear change" means no change bigger than their noise, not proof of none.`;
   const clearComp = (fat?.enough && fat.verdict !== "no clear change") || (muscle?.enough && muscle.verdict !== "no clear change");
   const moved = w.change != null && Math.abs(w.change) >= 0.5;
-  const meaning = !moved
+  const conclusion = !moved
     ? "Weight is steady week to week."
     : clearComp
-      ? `The composition trends moved too (body fat ${fat.verdict}, muscle ${muscle?.enough ? muscle.verdict : "unclear"}); scale estimates of composition are rough, so read them as a direction, not an amount.`
-      : `With no clear body-fat or muscle change, this doesn't show fat ${w.change > 0 ? "gain" : "loss"}. Week-to-week weight moves with water, glycogen, food in the gut, salt, training and measurement timing.`;
+      ? `Weight ${w.change > 0 ? "up" : "down"} and the composition estimates moved too (body fat ${fat.verdict}); read them as a direction, not an amount.`
+      : `Weight ${w.change > 0 ? "up" : "down"} ${Math.abs(w.change).toFixed(1)} kg on the week; this alone doesn't show fat ${w.change > 0 ? "gain" : "loss"}.`;
+  const meaning = moved && !clearComp ? "Week-to-week weight moves with water, glycogen, food in the gut, salt, training and measurement timing." : null;
   const next = !moved ? "Nothing to act on." : "Watch the 7-day average for another week or two before reading anything into it.";
-  return { finding: change, composition: comp, meaning, next, confidence: clearComp ? "moderate" : "low" };
+  return { conclusion, finding, composition, meaning, next, confidence: clearComp ? "moderate" : "low" };
 }
-
