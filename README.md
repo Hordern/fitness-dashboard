@@ -63,8 +63,13 @@ Railway project (one Docker image, two services)
 └── daily  npm run daily     cron 0 4,8,11,19,22 * * * (UTC)
            every run:        Garmin → Withings → JEFIT sync
            7pm run only:     recovery check → end-of-block review →
-                             lifting progression → nightly coach note
+                             lifting check → gym review → nightly note →
+                             experiments → discovery (Sundays)
+           every run, last:  detectors → action centre
 ```
+
+How decisions are made, approved, checked and costed, with a worked example:
+**[docs/how-it-works.md](docs/how-it-works.md)**.
 
 - **Node** (Express, plain JS front end with Chart.js) owns the database and
   all writes.
