@@ -28,3 +28,22 @@ test("bad entries are refused before touching the database", async () => {
   await assert.rejects(addMemory({ kind: "goal", text: "  " }, { source: "t" }), /Text is required/);
   await assert.rejects(addMemory({ kind: "goal", text: "x", applies_to: "swimming" }, { source: "t" }), /Area must be one of/);
 });
+
+const { holdFor } = await import("../src/memory/store.js");
+
+test("a constraint holds the plan exercises its fragment names, and nothing else", () => {
+  const holds = [{ id: 7, text: "Leg extension only once the knee is pain-free", exercise: "leg extension" }];
+  assert.equal(holdFor(holds, "Leg extension, knee permitting").id, 7);
+  assert.equal(holdFor(holds, "Leg extension").id, 7);
+  assert.equal(holdFor(holds, "Leg press"), null);
+});
+
+test("only a constraint can hold an exercise; dates must be real dates", async () => {
+  await assert.rejects(addMemory({ kind: "goal", text: "x", exercise: "leg press" }, { source: "t" }), /Only a constraint/);
+  await assert.rejects(addMemory({ kind: "observation", text: "x", event_date: "8 Nov" }, { source: "t" }), /event_date must be YYYY-MM-DD/);
+});
+
+test("the prompt keeps when it happened apart from when it was reported", () => {
+  const p = memoryPrompt([{ kind: "observation", applies_to: "running", text: "Pain during strides", confirmed_at: "x", event_date: "2026-11-08", observed_on: "2026-11-13" }]);
+  assert.match(p, /happened 2026-11-08; reported 2026-11-13/);
+});

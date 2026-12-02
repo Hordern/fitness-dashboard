@@ -13,7 +13,7 @@
 
 import { query } from "../db.js";
 import { recentLifting } from "../lifting/analysis.js";
-import { activeMemory } from "../memory/store.js";
+import { activeMemory, exerciseHolds, holdFor } from "../memory/store.js";
 import { activeBlock } from "../plan/store.js";
 import { blockStatus } from "../plan/status.js";
 import { addDays, closeStale, localToday, monitoringActions, propose, recordOutcome } from "./store.js";
@@ -38,6 +38,7 @@ async function clarifications() {
   if (!plan?.sessions) return 0;
   const keys = [];
   let n = 0;
+  const holds = await exerciseHolds();
   for (const s of sessions.filter((x) => x.plan_session && !x.superseded_by)) {
     for (const e of s.exercises.filter((x) => x.next?.clarify && x.next.used_kg)) {
       // The question is about the plan as it is now, not the load frozen with the workout.
@@ -49,7 +50,7 @@ async function clarifications() {
       n += !!(await propose({
         key, type: "clarification", priority: 1, source: "rules-engine", status: "awaiting", plan_version: plan.updated_at,
         title: `${e.exercise}: keep ${current} kg, or change the plan to ${e.next.used_kg} kg?`,
-        detail: e.next.clarify,
+        detail: e.next.clarify + (holdFor(holds, e.exercise) ? ` Note the constraint: ${holdFor(holds, e.exercise).text}` : ""),
         evidence: { session: s.plan_session, exercise: e.exercise, workout: s.date, done: e.done, prescribed: e.prescribed },
         current_value: { load_kg: current }, proposed_value: { load_kg: e.next.used_kg },
       }));

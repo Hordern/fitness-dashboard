@@ -1088,6 +1088,36 @@ async function api(url, method = "GET", body) {
 }
 const coachApi = (path, method, body) => api(`/api/coach${path}`, method, body);
 
+// ---------- Evidence, in words ----------
+// What a finding or action rests on, readable: targets, what was done and when,
+// comparable sessions, the reason. The raw record sits behind "Technical detail".
+
+function evidenceLines(type, ev) {
+  if (!ev) return [];
+  const L = [];
+  if (ev.exercise && ev.session) L.push(`${ev.exercise}, ${ev.session}`);
+  if (ev.prescribed) L.push(`Plan at the time: ${ev.prescribed.load_kg != null ? `${ev.prescribed.load_kg} kg, ` : ""}${ev.prescribed.sets} sets × ${ev.prescribed.reps}`);
+  if (ev.workout && ev.done) L.push(`Done ${fmtShort(ev.workout)}: ${ev.done}`);
+  if (ev.from && type === "progression") L.push(`Raised on ${fmtShort(ev.from)}`);
+  if (ev.best_before) L.push(`Best before: ${ev.best_before}`);
+  if (ev.recent) L.push(...ev.recent.map((r) => `${fmtShort(r.date)}: ${r.sets}`));
+  if (ev.missed_on) L.push(`Missed on ${ev.missed_on.map(fmtShort).join(", ")} (of ${ev.workouts.map(fmtShort).join(", ")})`);
+  if (ev.weeks && ev.planned_per_week != null) L.push(`Plan: ${ev.planned_per_week} sets a week`, ...ev.weeks.map((w) => `Week of ${fmtShort(w.from)}: ${w.done} sets`));
+  if (ev.exercises_missing?.length) L.push(`Not done every week: ${ev.exercises_missing.map((x) => `${x.exercise} (${x.session}, ${x.done_in_weeks} of 4 weeks)`).join(", ")}`);
+  if (ev.diff != null && ev.margin != null) L.push(`Difference ${ev.diff > 0 ? "+" : ""}${ev.diff} bpm ± ${ev.margin}, from ${ev.recent_n} recent and ${ev.before_n} earlier runs`);
+  if (ev.workouts && type === "outcome_review") L.push(...ev.workouts.map((w, i) => `Workout ${i + 1} since: ${w}`));
+  if (ev.last_ok !== undefined) L.push(`Last successful sync: ${ev.last_ok ? relTime(ev.last_ok) : "never"}`);
+  return L;
+}
+
+function evidenceView(type, ev, extra = "") {
+  if (!ev) return extra ? `<details class="evidence"><summary class="muted">Evidence</summary>${extra}</details>` : "";
+  const lines = evidenceLines(type, ev);
+  return `<details class="evidence"><summary class="muted">Evidence</summary>${extra}
+    ${lines.length ? `<ul>${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
+    <details class="tech"><summary class="muted">Technical detail</summary><pre>${esc(JSON.stringify(ev, null, 1))}</pre></details></details>`;
+}
+
 // ---------- Action centre ----------
 // Decisions and questions waiting on Daniel, changes being watched, and recent
 // decisions with their outcomes. A summary sits at the top of Fitness; the
@@ -1105,9 +1135,8 @@ const ACTION_LABEL = { clarification: "Question", observation: "Memory", plannin
 
 function actionItem(a, { buttons = true } = {}) {
   const extra = a.type === "planning" && /next running block/.test(a.title) ? `<button class="btn small" data-action="planNextBlock">Plan with the coach</button>` : "";
-  const evidence = a.evidence && a.type !== "observation" ? `<details class="evidence"><summary class="muted">Evidence</summary>
-      ${a.review_criteria ? `<p><strong>Success looks like:</strong> ${esc(a.review_criteria)}${a.review_on ? ` (review by ${fmtShort(a.review_on)})` : ""}</p>` : ""}
-      <pre>${esc(JSON.stringify(a.evidence, null, 1))}</pre></details>` : "";
+  const evidence = a.type === "observation" ? "" : evidenceView(a.type, a.evidence,
+    a.review_criteria ? `<p><strong>Success looks like:</strong> ${esc(a.review_criteria)}${a.review_on ? ` (review by ${fmtShort(a.review_on)})` : ""}</p>` : "");
   return `
     <div class="action-item">
       <div class="action-head"><span class="chip" style="--c: var(--muted)">${ACTION_LABEL[a.type] ?? a.type}</span> <b>${esc(a.title)}</b></div>
@@ -1122,19 +1151,39 @@ function actionItem(a, { buttons = true } = {}) {
 function renderActions(c) {
   if (!c) return;
   const waiting = [...c.clarifications, ...c.decisions];
+  // Grouped by what kind of decision it is, most urgent first; memory confirmations
+  // are batched (they inform coaches, they don't change the plan).
+  const memory = c.decisions.filter((a) => a.type === "observation");
+  const planning = c.decisions.filter((a) => a.type === "planning" || a.type === "investigation");
+  const outcomes = c.decisions.filter((a) => a.type === "outcome_review");
   const needs = $("needsYou");
   needs.hidden = !waiting.length;
-  needs.innerHTML = `<div class="card-head">${label("Needs you", "spark", "--accent")}<a class="when" href="#coach">${waiting.length} in Coach ›</a></div>
-    <ul class="needs-list">${waiting.slice(0, 3).map((a) => `<li>${esc(a.title)}</li>`).join("")}</ul>`;
+  const group = (n, one, many) => (n ? `<li>${n} ${n === 1 ? one : many}</li>` : "");
+  needs.innerHTML = `<div class="card-head">${label("Needs you", "spark", "--accent")}<a class="when" href="#coach">Open in Coach ›</a></div>
+    <ul class="needs-list">${planning.map((a) => `<li><b>${esc(a.title)}</b></li>`).join("")}
+      ${group(c.clarifications.length, "question about a plan load", "questions about plan loads")}
+      ${group(outcomes.length, "result of a change to look at", "results of changes to look at")}
+      ${group(memory.length, "memory entry to confirm", "memory entries to confirm")}</ul>`;
   const section = (title, list, opts) => list.length ? `<h4 class="memory-kind">${title}</h4>${list.map((a) => actionItem(a, opts)).join("")}` : "";
+  const memorySection = memory.length ? `<details class="memory-batch"><summary><h4 class="memory-kind">Memory to confirm (${memory.length})</h4></summary>
+      <button class="btn small" id="confirmAllMemory">Confirm all ${memory.length}</button>
+      ${memory.map((a) => actionItem(a)).join("")}</details>` : "";
   const recent = c.recent.map((a) => `<div class="change"><b>${esc(a.title)}</b> · ${esc(a.outcome ? a.outcome.replace("_", " ") : a.status)}${a.outcome_note ? ` · ${esc(a.outcome_note)}` : ""}</div>`).join("");
   $("actionCentre").innerHTML = `
     <div class="card-head">${label("Action centre", "spark", "--accent")}<span class="when">${waiting.length ? `${waiting.length} waiting` : "nothing waiting"}</span></div>
-    ${section("Questions", c.clarifications)}
-    ${section("Decisions", c.decisions)}
+    ${section("Planning", planning)}
+    ${section("Questions about plan loads", c.clarifications)}
+    ${section("Results of changes", outcomes)}
+    ${memorySection}
     ${section("Watching", c.monitoring)}
     ${!waiting.length && !c.monitoring.length ? '<div class="empty">Nothing needs you right now.</div>' : ""}
     ${recent ? `<details class="changes"><summary>Recently decided (${c.recent.length})</summary>${recent}</details>` : ""}`;
+  const all = $("confirmAllMemory");
+  if (all) all.onclick = async () => {
+    all.disabled = true;
+    try { const r = await coachApi("/actions/confirm-memory", "POST", { ids: memory.map((a) => a.id) }); if (r.held?.length) alert(`${r.held.length} constraint(s) that hold an exercise were left to confirm one by one.`); location.reload(); }
+    catch (err) { alert(err.message); all.disabled = false; }
+  };
   $("actionCentre").onclick = async (e) => {
     const b = e.target.closest("[data-decide]");
     if (!b) return;
@@ -1148,7 +1197,7 @@ function renderActions(c) {
 // Confirmed goals from the shared memory, with the target, baseline and
 // success measure Daniel sets. Nothing is assumed: no target means none shown.
 
-function renderGoals(memory = []) {
+function renderGoals(memory = [], { values = {}, measures = {} } = {}) {
   const goals = memory.filter((m) => m.kind === "goal" && m.confirmed_at);
   const card = $("goalsCard");
   card.hidden = !goals.length;
@@ -1156,12 +1205,15 @@ function renderGoals(memory = []) {
   card.innerHTML = `<div class="card-head">${label("Goals", "spark", "--accent")}<span class="when">${goals.length}</span></div>
     ${goals.map((g) => `<div class="goal">
       <div>${esc(g.text)}</div>
-      <div class="caption">${[g.target && `Target: ${esc(g.target)}`, g.baseline && `Baseline: ${esc(g.baseline)}`, g.success_criteria && `Success: ${esc(g.success_criteria)}`].filter(Boolean).join(" · ") || "No measurable target set"}</div>
+      ${g.measure ? `<div class="goal-now"><span class="muted">${esc(measures[g.measure] ?? g.measure)}</span> <b>${values[g.id] ? esc(values[g.id].value) : "no data yet"}</b></div>` : ""}
+      <div class="caption">${[g.target && `Target: ${esc(g.target)}`, g.baseline && `Baseline: ${esc(g.baseline)}`, g.success_criteria && `Success: ${esc(g.success_criteria)}`, g.review_on && `Review ${fmtShort(g.review_on)}`].filter(Boolean).join(" · ") || "No measurable target set"}</div>
       <details class="pause-form"><summary class="muted">${g.target ? "Edit" : "Set a target"}…</summary>
         <form data-goal="${g.id}">
+          <label>Measured by <select name="measure"><option value="">(none)</option>${Object.entries(measures).map(([k, l]) => `<option value="${k}"${g.measure === k ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
           <label>Target <input name="target" maxlength="200" value="${esc(g.target ?? "")}" placeholder="e.g. 3 runs a week for 8 weeks"></label>
           <label>Baseline <input name="baseline" maxlength="200" value="${esc(g.baseline ?? "")}" placeholder="where it stands now"></label>
           <label>Success looks like <input name="success_criteria" maxlength="200" value="${esc(g.success_criteria ?? "")}"></label>
+          <label>Review on <input name="review_on" type="date" value="${esc(g.review_on ?? "")}"></label>
           <button class="btn" type="submit">Save</button>
         </form></details>
     </div>`).join("")}`;
@@ -1239,7 +1291,7 @@ function renderDiscovery(findings = [], experiments = { list: [], measures: {} }
       ${f.interpretation ? `<div>${esc(f.interpretation)}</div>` : ""}
       ${f.proposed_action ? `<div class="caption"><strong>Worth considering:</strong> ${esc(f.proposed_action)}</div>` : ""}
       <div class="caption">${f.sample_size != null ? `${f.sample_size} observations · ` : ""}${esc(f.uncertainty ?? "")}</div>
-      <details class="evidence"><summary class="muted">Evidence</summary><pre>${esc(JSON.stringify(f.evidence, null, 1))}</pre></details>
+      ${evidenceView(f.kind, f.evidence)}
       ${f.status === "open" ? `<div class="action-buttons"><button class="btn small" data-finding="supported" data-id="${f.id}">Useful</button><button class="btn small ghost" data-finding="disproven" data-id="${f.id}">Not right</button></div>` : ""}
     </div>`;
   const exp = (x) => `<div class="action-item">
@@ -1303,7 +1355,8 @@ function renderMemory(memory = []) {
   const row = (m) => `
     <div class="memory-row${m.confirmed_at ? "" : " suggested"}">
       <div>${esc(m.text)}</div>
-      <div class="caption">${esc([m.applies_to === "all" ? "" : m.applies_to, m.confirmed_at ? "" : `suggested by ${m.source}`, m.review_on ? `review ${fmtShort(m.review_on)}` : ""].filter(Boolean).join(" · "))}</div>
+      <div class="caption">${esc([m.applies_to === "all" ? "" : m.applies_to, m.event_date ? `happened ${fmtShort(m.event_date)}` : "", m.observed_on && m.observed_on !== m.event_date ? `reported ${fmtShort(m.observed_on)}` : "",
+        m.exercise ? `holds "${m.exercise}"${m.confirmed_at ? "" : " once confirmed"}` : "", m.confirmed_at ? "" : `suggested by ${m.source}`, m.review_on ? `review ${fmtShort(m.review_on)}` : ""].filter(Boolean).join(" · "))}</div>
       <div class="memory-actions">
         ${m.confirmed_at ? "" : `<button class="btn small" data-memory="confirm" data-id="${m.id}">Confirm</button>`}
         <button class="btn small ghost" data-memory="retire" data-id="${m.id}">${m.confirmed_at ? "Retire" : "Drop"}</button>
@@ -1317,13 +1370,15 @@ function renderMemory(memory = []) {
         <label>Kind <select name="kind">${MEMORY_KINDS.map(([k, t]) => `<option value="${k}">${t.slice(0, -1)}</option>`).join("")}</select></label>
         <label>For <select name="applies_to">${MEMORY_AREAS.map((a) => `<option>${a}</option>`).join("")}</select></label>
         <label>What <input name="text" required maxlength="500" placeholder="e.g. Knee flares the day after heavy leg press"></label>
+        <label>When it happened <input name="event_date" type="date"></label>
+        <label>Holds plan exercises named (constraints only) <input name="exercise" maxlength="80" placeholder="e.g. leg extension: no automatic load increases while it stands"></label>
         <label>Review on <input name="review_on" type="date"></label>
         <button class="btn" type="submit">Add</button>
       </form></details>`;
   $("memoryForm").onsubmit = async (e) => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
-    await coachApi("/memory", "POST", { ...f, review_on: f.review_on || null });
+    await coachApi("/memory", "POST", { ...f, review_on: f.review_on || null, event_date: f.event_date || null, exercise: f.exercise || null, observed_on: todayIso() });
     location.reload();
   };
   $("memoryBody").onclick = async (e) => {
@@ -1539,7 +1594,7 @@ async function main() {
   renderNote(data.note, data.planChanges ?? []);
   renderMemory(data.memory);
   renderActions(data.actions);
-  renderGoals(data.memory);
+  renderGoals(data.memory, data.goals);
   renderDiscovery(data.findings, data.experiments);
   renderBody(data.body);
   renderPatterns(data.cross);

@@ -21,11 +21,12 @@ import { ask, closeChat, latestChat } from "./coach/ask.js";
 import { activeMemory, addMemory, confirmMemory, retireMemory, updateGoal } from "./memory/store.js";
 import { bodyComposition } from "./insights/body.js";
 import { crossInsights } from "./insights/cross.js";
+import { GOAL_MEASURES, goalValue } from "./insights/goals.js";
 import { exerciseDrilldown } from "./lifting/session-detail.js";
 import { judgeFinding, openFindings, runDiscovery } from "./discovery/findings.js";
 import { MEASURES, approveExperiment, createExperiment, listExperiments, stopExperiment } from "./discovery/experiments.js";
 import { skippable } from "./ai/runs.js";
-import { actionCentre, closeForMemory, decide } from "./actions/store.js";
+import { actionCentre, closeForMemory, confirmMemoryActions, decide } from "./actions/store.js";
 
 const app = express();
 app.set("trust proxy", 1); // Railway's proxy: req.ip is the visitor (for the PIN lockout)
@@ -127,8 +128,7 @@ app.get("/api/dashboard", async (_req, res, next) => {
       reading: await latestReading(),
       memory: await activeMemory(),
       actions: await actionCentre(),
-      body: bodyComposition(weights),
-      cross: await crossInsights(localDate()),
+      ...(await goalData({ weights, health, runs })),
       findings: await openFindings(),
       experiments: { list: await listExperiments(), measures: Object.fromEntries(Object.entries(MEASURES).map(([k, m]) => [k, m.label])) },
     });
@@ -136,6 +136,16 @@ app.get("/api/dashboard", async (_req, res, next) => {
     next(err);
   }
 });
+
+// Body composition, cross-source patterns and each goal's current value.
+async function goalData({ weights, health, runs }) {
+  const body = bodyComposition(weights);
+  const cross = await crossInsights(localDate());
+  const gymDays = (await query(`select distinct date::text as d from gym_sessions where date > current_date - 28`)).map((r) => r.d);
+  const memory = await activeMemory();
+  const goals = Object.fromEntries(memory.filter((m) => m.kind === "goal" && m.measure).map((m) => [m.id, goalValue(m.measure, { body, health, runs, gymDays, cross })]));
+  return { body, cross, goals: { values: goals, measures: GOAL_MEASURES } };
+}
 
 // Only usable until Withings is connected, so a visitor can't swap in their own
 // account when the dashboard has no password. If Withings later rejects the
@@ -227,8 +237,8 @@ app.post("/api/coach/running/pause", handle((req) => {
 app.post("/api/coach/running/resume", handle(() => resumeRunning({ author: "Daniel (dashboard)", reason: "Resumed running" })));
 // Shared memory: Daniel's own entries are confirmed; coaches' suggestions wait for his confirm.
 app.post("/api/coach/memory", handle((req) => {
-  const { kind, text, applies_to, review_on } = req.body ?? {};
-  return addMemory({ kind, text, applies_to, review_on }, { source: "Daniel (dashboard)", confirmed: true });
+  const { kind, text, applies_to, review_on, event_date, observed_on, exercise } = req.body ?? {};
+  return addMemory({ kind, text, applies_to, review_on, event_date, observed_on, exercise }, { source: "Daniel (dashboard)", confirmed: true });
 }));
 app.post("/api/coach/memory/:id/confirm", handle(async (req) => {
   const row = await confirmMemory(Number(req.params.id));
@@ -249,6 +259,7 @@ app.post("/api/coach/experiments", handle((req) => createExperiment(req.body ?? 
 app.post("/api/coach/experiments/:id/approve", handle((req) => approveExperiment(Number(req.params.id))));
 app.post("/api/coach/experiments/:id/stop", handle((req) => stopExperiment(Number(req.params.id), req.body?.reason)));
 // Action centre decisions (src/actions/store.js): approve/reject/defer/close.
+app.post("/api/coach/actions/confirm-memory", handle((req) => confirmMemoryActions((req.body?.ids ?? []).map(Number), "Daniel (dashboard)")));
 app.post("/api/coach/actions/:id", handle((req) => decide(Number(req.params.id), String(req.body?.decision ?? ""), {
   by: "Daniel (dashboard)", note: req.body?.note ? String(req.body.note).slice(0, 500) : null,
 })));

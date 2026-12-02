@@ -20,7 +20,7 @@ import { query } from "../db.js";
 import { getLiftingPlan, muscleVolumeVsPlan } from "../lifting/analysis.js";
 import { exerciseHistoryIn, plateausIn, workoutsSince } from "../lifting/session-detail.js";
 import { crossInsights } from "../insights/cross.js";
-import { activeMemory, memoryPrompt } from "../memory/store.js";
+import { activeMemory, exerciseHolds, holdFor, memoryPrompt } from "../memory/store.js";
 import { runAi } from "../ai/runs.js";
 
 const INTERPRET_MODEL = "claude-sonnet-5-5";
@@ -68,17 +68,22 @@ async function liftingCandidates(plan, today) {
     }
   }
   // Muscles persistently short of the plan's weekly sets: under 70% of plan in at
-  // least 3 of the last 4 complete weeks. Names the planned exercises behind it.
+  // least 3 of the last 4 complete weeks. Names the planned exercises behind it;
+  // one held by a confirmed constraint is named as held, not suggested back.
+  const holds = await exerciseHolds();
   for (const v of muscleVolumeVsPlan(plan, workouts, today)) {
     if (v.weeks_short < 3) continue;
+    const held = v.not_done.filter((x) => holdFor(holds, x.exercise)), free = v.not_done.filter((x) => !holdFor(holds, x.exercise));
     out.push({
       key: `volume:${v.muscle}`, kind: "volume_divergence",
       title: `${v.muscle}: ${v.pct_of_plan}% of the plan's weekly sets over the last 4 weeks`,
       evidence: { muscle: v.muscle, planned_per_week: v.planned_per_week, weeks: v.weeks, exercises_missing: v.not_done }, sample_size: 4,
       uncertainty: "Direct working sets only (secondary work not counted); an exercise JEFIT names differently may be missed.",
-      proposed_action: v.not_done.length
-        ? `Mostly from ${v.not_done.map((x) => `${x.exercise} (${x.session}, done ${x.done_in_weeks} of 4 weeks)`).join(", ")}: put it back, or move those sets to a session that happens.`
-        : "Add sets for this muscle, or lower the plan's target if the current amount is deliberate.",
+      proposed_action: [
+        free.length ? `Mostly from ${free.map((x) => `${x.exercise} (${x.session}, done ${x.done_in_weeks} of 4 weeks)`).join(", ")}: put it back, or move those sets to a session that happens.` : "",
+        held.length ? `${held.map((x) => x.exercise).join(", ")} ${held.length === 1 ? "is" : "are"} held by a constraint (${holdFor(holds, held[0].exercise).text}); replace ${held.length === 1 ? "it" : "them"} with something that doesn't conflict, or accept the gap.` : "",
+        !v.not_done.length ? "Add sets for this muscle, or lower the plan's target if the current amount is deliberate." : "",
+      ].filter(Boolean).join(" "),
     });
   }
   // Plateaus, except for exercises mostly skipped (not done enough to judge) and

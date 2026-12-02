@@ -146,6 +146,21 @@ async function apply(a, decision, { by, note }) {
   throw new Error("Nothing to apply");
 }
 
+// Confirm several memory suggestions at once. Constraints that hold an exercise
+// change what the rules engine does, so they're left to confirm one by one.
+export async function confirmMemoryActions(ids, by) {
+  const rows = await query(
+    `select a.id, m.exercise from coach_actions a join coach_memory m on m.id = a.memory_id
+     where a.id = any($1) and a.type = 'observation' and a.status = any($2)`, [ids, DECIDABLE]);
+  const done = [], held = [];
+  for (const r of rows) {
+    if (r.exercise) { held.push(r.id); continue; }
+    await decide(r.id, "approve", { by });
+    done.push(r.id);
+  }
+  return { confirmed: done, held };
+}
+
 // Daniel handled a memory suggestion in the Shared memory panel: its action is done.
 export const closeForMemory = (memoryId, note) =>
   query(`update coach_actions set status = 'closed', outcome_note = $2, updated_at = now() where memory_id = $1 and status = any($3)`, [memoryId, note, DECIDABLE]);

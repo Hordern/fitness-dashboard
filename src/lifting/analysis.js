@@ -7,6 +7,7 @@
 
 import { getSetting, query } from "../db.js";
 import { SECONDARY_WEIGHT, muscleOf, secondaryOf } from "./muscles.js";
+import { exerciseHolds, holdFor } from "../memory/store.js";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const weekday = (iso) => WEEKDAYS[new Date(iso + "T00:00:00Z").getUTCDay()];
@@ -301,6 +302,12 @@ export async function recentLifting(days = 14) {
         if (now.prescribed.load_kg !== e.prescribed?.load_kg) delete e.next.clarify;
       }
     }
+  }
+  // A confirmed constraint holding an exercise: the target stays at the plan's load, and says why.
+  const holds = await exerciseHolds();
+  for (const s of sessions) for (const e of s.exercises ?? []) {
+    const hold = holdFor(holds, e.exercise);
+    if (hold && e.next?.load_kg > (e.prescribed?.load_kg ?? Infinity)) e.next = { ...e.next, load_kg: e.prescribed.load_kg, text: `${e.prescribed.load_kg} kg, held: ${hold.text}` };
   }
   return { plan, sessions, week_volume: weekVolume(plan, history, today) };
 }

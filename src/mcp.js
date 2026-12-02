@@ -206,7 +206,8 @@ function registerWriteTools(server) {
 
   server.registerTool("remember", {
     description: "Suggest an entry for the shared memory every coach reads: something lasting Daniel said (a goal, constraint, preference or decision) or a pattern you found. Saved unconfirmed; he confirms it on the dashboard. Check athlete_context first so you don't repeat an entry.",
-    inputSchema: { kind: z.enum(KINDS), applies_to: z.enum(AREAS), text: z.string().describe("One sentence, in Daniel's terms"), author: meta.author },
+    inputSchema: { kind: z.enum(KINDS), applies_to: z.enum(AREAS), text: z.string().describe("One sentence, in Daniel's terms"),
+      event_date: date.optional().describe("When it happened, if known (not when it was mentioned)"), author: meta.author },
   }, async ({ author, ...entry }) => attempt(() => addMemory(entry, { source: author })));
 
   server.registerTool("update_lifting_exercise", {

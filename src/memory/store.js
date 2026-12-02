@@ -16,7 +16,8 @@ export const KINDS = ["goal", "constraint", "observation", "preference", "decisi
 export const AREAS = ["all", "running", "lifting", "health"];
 const MAX_TEXT = 500;
 
-const COLUMNS = `id, kind, text, applies_to, source, confirmed_at, review_on::text, created_at, target, baseline, success_criteria`;
+const COLUMNS = `id, kind, text, applies_to, source, confirmed_at, review_on::text, created_at, target, baseline, success_criteria,
+  event_date::text, observed_on::text, exercise, measure`;
 
 // Active entries for an area (its own plus "all"), or every active entry.
 export async function activeMemory(area) {
@@ -35,6 +36,8 @@ export function memoryPrompt(rows) {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: process.env.TZ ?? "Australia/Melbourne" });
   const lines = rows.map((m) => {
     const notes = [
+      m.event_date && `happened ${m.event_date}`, m.observed_on && m.observed_on !== m.event_date && `reported ${m.observed_on}`,
+      m.exercise && `holds plan exercises matching "${m.exercise}"`,
       !m.confirmed_at && "suggested by a coach, not confirmed by Daniel",
       m.review_on && (m.review_on <= today ? `review was due ${m.review_on}` : `review ${m.review_on}`),
     ].filter(Boolean);
@@ -45,14 +48,16 @@ export function memoryPrompt(rows) {
     "don't contradict a decision without saying why it might need revisiting.\n\n" + lines.join("\n");
 }
 
-function clean({ kind, text, applies_to = "all", review_on = null }) {
+function clean({ kind, text, applies_to = "all", review_on = null, event_date = null, observed_on = null, exercise = null }) {
   if (!KINDS.includes(kind)) throw new Error(`Kind must be one of ${KINDS.join(", ")}`);
   if (!AREAS.includes(applies_to)) throw new Error(`Area must be one of ${AREAS.join(", ")}`);
   const t = String(text ?? "").trim();
   if (!t) throw new Error("Text is required");
   if (t.length > MAX_TEXT) throw new Error(`Keep it under ${MAX_TEXT} characters`);
-  if (review_on && !/^\d{4}-\d{2}-\d{2}$/.test(review_on)) throw new Error("Review date must be YYYY-MM-DD");
-  return { kind, text: t, applies_to, review_on: review_on || null };
+  for (const [k, v] of Object.entries({ review_on, event_date, observed_on })) if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error(`${k} must be YYYY-MM-DD`);
+  if (exercise && kind !== "constraint") throw new Error("Only a constraint can hold an exercise");
+  return { kind, text: t, applies_to, review_on: review_on || null, event_date: event_date || null, observed_on: observed_on || null,
+    exercise: exercise ? String(exercise).trim().toLowerCase().slice(0, 80) || null : null };
 }
 
 // Adds an entry. If an identical active entry exists, returns it instead.
@@ -62,9 +67,9 @@ export async function addMemory(entry, { source, confirmed = false, replaces = n
   const [same] = await query(`select ${COLUMNS} from coach_memory where retired_at is null and lower(text) = lower($1)`, [e.text]);
   if (same) return same;
   const [row] = await query(
-    `insert into coach_memory (kind, text, applies_to, review_on, source, confirmed_at)
-     values ($1, $2, $3, $4, $5, case when $6 then now() end) returning ${COLUMNS}`,
-    [e.kind, e.text, e.applies_to, e.review_on, source, confirmed],
+    `insert into coach_memory (kind, text, applies_to, review_on, source, confirmed_at, event_date, observed_on, exercise)
+     values ($1, $2, $3, $4, $5, case when $6 then now() end, $7, $8, $9) returning ${COLUMNS}`,
+    [e.kind, e.text, e.applies_to, e.review_on, source, confirmed, e.event_date, e.observed_on, e.exercise],
   );
   if (replaces) await query(`update coach_memory set retired_at = now(), superseded_by = $2 where id = $1 and retired_at is null`, [replaces, row.id]);
   return row;
@@ -77,11 +82,13 @@ export async function confirmMemory(id) {
 }
 
 // A goal's measurable parts, set by Daniel. Empty strings clear them.
-export async function updateGoal(id, { target, baseline, success_criteria }) {
+export async function updateGoal(id, { target, baseline, success_criteria, measure, review_on }) {
   const v = (x) => (x == null ? null : String(x).trim().slice(0, 200) || null);
+  if (review_on && !/^\d{4}-\d{2}-\d{2}$/.test(review_on)) throw new Error("Review date must be YYYY-MM-DD");
   const [row] = await query(
-    `update coach_memory set target = $2, baseline = $3, success_criteria = $4 where id = $1 and kind = 'goal' and retired_at is null returning ${COLUMNS}`,
-    [id, v(target), v(baseline), v(success_criteria)]);
+    `update coach_memory set target = $2, baseline = $3, success_criteria = $4, measure = $5, review_on = $6
+     where id = $1 and kind = 'goal' and retired_at is null returning ${COLUMNS}`,
+    [id, v(target), v(baseline), v(success_criteria), v(measure), review_on || null]);
   if (!row) throw new Error("No such active goal");
   return row;
 }
@@ -92,9 +99,14 @@ export async function retireMemory(id) {
   return { retired: id };
 }
 
+// Confirmed constraints that hold a plan exercise, and the one (if any) holding `name`.
+export const exerciseHolds = () => query(`select id, text, exercise from coach_memory where kind = 'constraint' and exercise is not null and confirmed_at is not null and retired_at is null`);
+export const holdFor = (holds, name) => holds.find((h) => String(name ?? "").toLowerCase().includes(h.exercise)) ?? null;
+
 // What a coach may suggest in its structured output (stored unconfirmed).
 export async function saveSuggestions(suggestions = [], source) {
   const saved = [];
-  for (const s of suggestions.slice(0, 3)) saved.push((await addMemory(s, { source })).id);
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: process.env.TZ ?? "Australia/Melbourne" });
+  for (const s of suggestions.slice(0, 3)) saved.push((await addMemory({ ...s, observed_on: today }, { source })).id);
   return saved;
 }

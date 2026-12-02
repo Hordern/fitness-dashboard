@@ -29,6 +29,7 @@ const Output = z.object({
   remember: z.array(z.object({
     kind: z.enum(KINDS), applies_to: z.enum(AREAS),
     text: z.string().describe("One sentence, in Daniel's terms"),
+    event_date: z.string().nullable().describe("YYYY-MM-DD the thing happened, if the data says; otherwise null. Not the date it was reported."),
   })).describe("Usually empty. Only something lasting that isn't already in the shared memory: a pattern that keeps showing up in the data, or something Daniel said in a check-in. It's saved as a suggestion for him to confirm."),
 });
 

@@ -65,6 +65,7 @@ const TOOLS = [
     input_schema: { type: "object", properties: {
       kind: { type: "string", enum: KINDS }, applies_to: { type: "string", enum: AREAS },
       text: { type: "string", description: "One sentence, in Daniel's terms" },
+      event_date: { type: "string", description: "YYYY-MM-DD the thing happened, if known (not when it was mentioned)" },
     }, required: ["kind", "applies_to", "text"] } },
 ];
 
@@ -77,7 +78,7 @@ async function runTool(name, input, topic) {
   }
   if (name === "lift_sessions") return liftSessionsBetween(input.from, input.to);
   if (name === "sql") return readOnlySql(input.sql);
-  if (name === "remember") return addMemory(input, { source: `${PERSONAS[topic]?.label ?? topic} (Ask)` });
+  if (name === "remember") return addMemory({ ...input, observed_on: today() }, { source: `${PERSONAS[topic]?.label ?? topic} (Ask)` });
   throw new Error(`Unknown tool ${name}`);
 }
 

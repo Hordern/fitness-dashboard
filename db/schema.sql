@@ -350,3 +350,16 @@ create table if not exists experiments (
   approved_at     timestamptz,
   stopped_at      timestamptz
 );
+
+-- Shared memory provenance: when the thing happened (event_date) is kept apart
+-- from when it was reported (observed_on). `exercise` links a constraint to the
+-- plan exercises it holds (a lower-case name fragment, e.g. 'leg extension'):
+-- once confirmed, the rules engine won't raise their load, and suggestions that
+-- conflict with it are flagged with the reason.
+alter table coach_memory add column if not exists event_date date;
+alter table coach_memory add column if not exists observed_on date;
+alter table coach_memory add column if not exists exercise text;
+
+-- What a goal is measured by (a key from src/insights/goals.js), so its card can
+-- show the current value next to Daniel's target.
+alter table coach_memory add column if not exists measure text;
