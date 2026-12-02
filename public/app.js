@@ -543,8 +543,10 @@ function renderLiftSessions(lifting) {
     if (!m) return "";
     return [m.improved && `${m.improved} up`, m.same && `${m.same} same`, m.down && `${m.down} lighter`].filter(Boolean).join(" · ") + (m.improved || m.same || m.down ? vs : "");
   };
-  const stateBadge = (s) => s.state === "in_progress" ? '<span class="chip" style="--c: var(--run)">in progress</span> '
-    : s.state === "partial" ? '<span class="chip" style="--c: var(--muted)">partial</span> ' : "";
+  // Name what's not done rather than a bare "partial": most workouts skip one or two lines.
+  const notDone = (s) => { const m = (s.missing ?? []).map((x) => x.exercise); return m.length <= 2 ? `${m.join(", ")} not done` : `${m.length} planned exercises not done`; };
+  const stateBadge = (s) => s.state === "in_progress" ? `<span class="chip" style="--c: var(--run)">in progress</span> ${esc(notDone(s))} · `
+    : s.state === "partial" ? `<span class="muted">${esc(notDone(s))}</span> · ` : "";
   const card = (s) => `
     <details class="lift-session"${s === lifting.sessions[0] ? " open" : ""}>
       <summary>
