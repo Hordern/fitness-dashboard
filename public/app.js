@@ -9,8 +9,6 @@ const todayIso = () => new Date().toLocaleDateString("en-CA");
 const asDate = (d) => new Date(d.slice(0, 10) + "T00:00:00");
 const fmtDay = (d) => asDate(d).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 const fmtShort = (d) => asDate(d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
-const nums = (rows, key) => rows.map((r) => r[key]).filter((v) => v != null);
 
 // "Today", "Yesterday" or "Fri 23 Oct" — like the time stamp on Apple Health cards.
 function relDay(d) {
@@ -74,22 +72,22 @@ function ring(value, max, color, text = `/${max}`, size = 76) {
 }
 
 // Sparkline: a soft filled trend line ending in a dot on the latest value.
-function sparkline(values, color, w = 128, h = 52) {
-  const pts = values.map((v, i) => [i, v]).filter(([, v]) => v != null);
-  if (pts.length < 2) return "";
-  const lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
-  const x = (i) => 4 + (i / (values.length - 1)) * (w - 8);
-  const y = (v) => h - 6 - ((v - lo) / (hi - lo || 1)) * (h - 14);
-  const line = pts.map(([i, v]) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
-  const [li, lv] = pts.at(-1);
-  const id = `g${Math.random().toString(36).slice(2, 8)}`;
-  return `<svg class="viz" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
-    <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="var(${color})" stop-opacity="0.22"/><stop offset="1" stop-color="var(${color})" stop-opacity="0"/>
-    </linearGradient></defs>
-    <polygon points="${x(pts[0][0])},${h} ${line} ${x(li)},${h}" fill="url(#${id})"/>
-    <polyline points="${line}" fill="none" stroke="var(${color})" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
-    <circle cx="${x(li)}" cy="${y(lv)}" r="3.6" fill="var(--card)" stroke="var(${color})" stroke-width="2.2"/>
+// Where today sits against Daniel's normal: the usual range shaded, a dot for
+// today, a tick for the average. `band` [lo, hi]; the scale pads around it.
+function rangeBar({ value, band, mark, color, fmt = (n) => n }, w = 132, h = 52) {
+  if (value == null || !band) return "";
+  const lo = Math.min(band[0], value, mark ?? Infinity), hi = Math.max(band[1], value, mark ?? -Infinity);
+  const pad = Math.max((hi - lo) * 0.35, (band[1] - band[0]) * 0.5, 1e-9);
+  const min = lo - pad, max = hi + pad;
+  const x = (v) => 6 + ((v - min) / (max - min)) * (w - 12);
+  const y = 22;
+  return `<svg class="viz range" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(`${fmt(value)}, usual range ${fmt(band[0])} to ${fmt(band[1])}`)}">
+    <rect x="6" y="${y - 3}" width="${w - 12}" height="6" rx="3" fill="var(--track)"/>
+    <rect x="${x(band[0]).toFixed(1)}" y="${y - 3}" width="${Math.max(4, x(band[1]) - x(band[0])).toFixed(1)}" height="6" rx="3" fill="color-mix(in srgb, var(${color}) 35%, transparent)"/>
+    ${mark != null ? `<line x1="${x(mark).toFixed(1)}" x2="${x(mark).toFixed(1)}" y1="${y + 6}" y2="${y + 11}" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round"/>` : ""}
+    <circle cx="${x(value).toFixed(1)}" cy="${y}" r="6.5" fill="var(--card)" stroke="var(${color})" stroke-width="3"/>
+    <text x="${x(band[0]).toFixed(1)}" y="${y + 24}" text-anchor="middle" class="range-text">${esc(fmt(band[0]))}</text>
+    <text x="${x(band[1]).toFixed(1)}" y="${y + 24}" text-anchor="middle" class="range-text">${esc(fmt(band[1]))}</text>
   </svg>`;
 }
 
@@ -104,57 +102,70 @@ const chip = (word) => (word ? `<span class="chip" style="--c: var(${statusColor
 
 // ---------- Health cards ----------
 
-function metricCard({ title, icon, color, date, value, unit, viz, caption }) {
+const TONE = { good: "--ok", watch: "--warn", low: "--bad" };
+function metricCard({ title, icon, color, date, value, unit, viz, verdict, caption }) {
   return `<div class="card">
     <div class="card-head">${label(title, icon, color)}<span class="when">${date && date.slice(0, 10) !== todayIso() ? relDay(date) : ""}</span></div>
     <div class="metric">
       <div><span class="big">${value ?? "—"}</span>${value != null && unit ? `<span class="unit">${unit}</span>` : ""}</div>
       ${viz ?? ""}
     </div>
+    ${verdict ? `<div class="verdict" style="--c: var(${TONE[verdict.tone] ?? "--muted"})"><i></i>${esc(verdict.text)}</div>` : ""}
     <div class="caption">${caption ?? ""}</div>
   </div>`;
 }
 
-function renderHealth({ health: all, weights, config }) {
-  const latest = (key) => [...all].reverse().find((h) => h[key] != null);
-  const health = all.filter((h) => h.date.slice(0, 10) > isoDaysAgo(config.card_trend_days)); // for the cards' trend lines
-  const waiting = "Waiting for the first Garmin sync";
+// Fitness → the morning reading: Claude's plain-words take on the four numbers.
+function renderReading(reading) {
+  const el = $("reading");
+  if (!reading) return (el.hidden = true);
+  const when = reading.date === todayIso() ? `This morning, ${new Date(reading.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : relDay(reading.date);
+  el.hidden = false;
+  el.innerHTML = `<div class="card-head">${label("Today's reading", "spark", "--coach")}<span class="when">${esc(when)}</span></div>
+    <div class="reading-headline">${esc(reading.headline)}</div>
+    <p class="reading-body">${esc(reading.body)}</p>`;
+}
 
-  const ready = latest("readiness_score");
-  const rhr = latest("resting_hr");
-  const hrv = latest("hrv_last_night");
+function renderHealth({ health, weights, insights }) {
+  const latest = (key) => [...health].reverse().find((h) => h[key] != null);
+  const waiting = "Waiting for the first Garmin sync";
+  const { readiness: rd, hrv, resting_hr: rhr, load } = insights ?? {};
   const sleep = latest("sleep_s");
-  const load = latest("acute_load");
   const battery = latest("body_battery");
   const w = weights.at(-1);
   const weekAgo = w && [...weights].reverse().find((x) => new Date(x.measured_at) <= new Date(new Date(w.measured_at) - 6 * 86_400_000));
-  const rhrs = nums(health, "resting_hr");
 
   const sleepTime = sleep && hrMin(sleep.sleep_s);
   const stages = sleep && [["Deep", sleep.deep_s, "--sleep"], ["Light", sleep.light_s, "--hrv"], ["REM", sleep.rem_s, "--ready"], ["Awake", sleep.awake_s, "--weight"]];
   const stageTotal = stages ? stages.reduce((s, [, v]) => s + (v ?? 0), 0) : 0;
+  // Readiness factors, weakest first (Garmin's percentages).
+  const factors = rd ? [...rd.factors].sort((a, b) => a.pct - b.pct).slice(0, 3) : [];
 
-  // Fitness: what says how ready you are to train. Everything else goes in Trends.
+  // Fitness: how ready you are to train, each number against your own normal.
   $("fitnessCards").innerHTML = [
     metricCard({
-      title: "Readiness", icon: "gauge", color: "--ready", date: ready?.date,
-      value: ready?.readiness_score, viz: ready && ring(ready.readiness_score, 100, "--ready"),
-      caption: ready ? `${chip(ready.readiness_level)}<span class="hide-narrow"> training readiness</span>` : waiting,
+      title: "Readiness", icon: "gauge", color: "--ready", date: insights?.date,
+      value: rd?.score, viz: rd && ring(rd.score, 100, "--ready", rd.level?.toLowerCase() ?? ""),
+      verdict: rd?.verdict,
+      caption: rd ? factors.map((f) => `${esc(f.label)} ${f.pct}`).join(" · ") : waiting,
     }),
     metricCard({
-      title: "HRV", icon: "wave", color: "--hrv", date: hrv?.date,
-      value: hrv?.hrv_last_night, unit: "ms", viz: sparkline(health.map((h) => h.hrv_last_night), "--hrv"),
-      caption: hrv ? `${chip(hrv.hrv_status)} overnight` : waiting,
+      title: "HRV", icon: "wave", color: "--hrv", date: insights?.date,
+      value: hrv?.value, unit: "ms", viz: hrv && rangeBar({ value: hrv.value, band: hrv.band, mark: hrv.weekly_avg, color: "--hrv" }),
+      verdict: hrv?.verdict,
+      caption: hrv ? `Overnight${hrv.weekly_avg != null ? ` · 7-day average ${hrv.weekly_avg}` : ""}` : waiting,
     }),
     metricCard({
-      title: "Resting HR", icon: "heart", color: "--heart", date: rhr?.date,
-      value: rhr?.resting_hr, unit: "bpm", viz: sparkline(health.map((h) => h.resting_hr), "--heart"),
-      caption: rhrs.length ? `${config.card_trend_days}-day average ${Math.round(avg(rhrs))} bpm` : waiting,
+      title: "Resting HR", icon: "heart", color: "--heart", date: insights?.date,
+      value: rhr?.value, unit: "bpm", viz: rhr && rangeBar({ value: rhr.value, band: rhr.band, mark: rhr.normal, color: "--heart" }),
+      verdict: rhr?.verdict,
+      caption: rhr?.normal != null ? `Normal ${rhr.normal} bpm, from the last 30 days` : rhr ? "" : waiting,
     }),
     metricCard({
-      title: "Training Load", icon: "load", color: "--load", date: load?.date,
-      value: load?.acute_load, viz: sparkline(health.map((h) => h.acute_load), "--load"),
-      caption: load ? 'Acute load<span class="hide-narrow">, 7-day weighted</span>' : waiting,
+      title: "Training Load", icon: "load", color: "--load", date: insights?.date,
+      value: load?.value, viz: load?.ratio != null && rangeBar({ value: load.ratio, band: load.band, mark: 1, color: "--load", fmt: (n) => `×${n}` }),
+      verdict: load?.verdict,
+      caption: load?.chronic ? `7-day load vs ${load.chronic} average over 4 weeks` : load ? "7-day load" : waiting,
     }),
   ].join("");
   $("trendCards").innerHTML = [
@@ -223,6 +234,7 @@ function renderNote(note) {
 function renderWeek({ weeks, days, blockProgress: bp }) {
   const today = todayIso();
   const week = weeks.find((w) => today >= w.start_date && today <= w.end_date) ?? weeks.at(-1);
+  if (!week) $("runningSummary").textContent = "No plan yet";
   if (!week) return ($("weekCard").innerHTML = `${label("This week", "run", "--run")}<div class="empty">No plan yet.</div>`);
 
   // Minutes run vs planned this week (km plans from older blocks fall back to km).
@@ -247,6 +259,11 @@ function renderWeek({ weeks, days, blockProgress: bp }) {
       </div>`).join("")}</div>`;
 
   const next = days.find((d) => d.date >= today && isUpcomingRun(d));
+  // The one line shown while Running is collapsed.
+  $("runningSummary").textContent = [
+    `${byMin ? Math.round(done) : done.toFixed(1)} of ${Math.round(planned * 10) / 10} ${unit} this week`,
+    next ? `next ${relDay(next.date)}` : "nothing planned",
+  ].join(" · ");
   $("nextCard").innerHTML = `
     <div class="card-head">${label("Next run", "run", "--run")}<span class="when">${next ? relDay(next.date) : ""}</span></div>
     ${next ? `
@@ -431,32 +448,74 @@ const partsText = (parts) => parts.every((p) => p.date === parts[0].date)
   : parts.map((p, i) => `part ${i + 1} ${asDate(p.date).toLocaleDateString("en-AU", { weekday: "short" })}`).join(", ");
 const isoDaysAgo = (n) => { const d = asDate(todayIso()); d.setDate(d.getDate() - n); return d.toLocaleDateString("en-CA"); };
 
+// Gym → Sets this week: working sets per muscle, done so far (solid) and still
+// to come in the plan sessions not done yet (light).
+function renderWeekVolume(wv) {
+  const card = $("weekVolume");
+  if (!wv?.muscles?.length) return (card.hidden = true);
+  card.hidden = false;
+  const max = Math.max(...wv.muscles.map((m) => m.total), 1);
+  const done = wv.muscles.reduce((a, m) => a + m.done, 0);
+  const planned = wv.muscles.reduce((a, m) => a + m.planned, 0);
+  card.innerHTML = `
+    <div class="card-head">${label("Sets this week", "dumbbell", "--gym")}<span class="when">since Mon ${fmtShort(wv.from)}</span></div>
+    ${wv.muscles.map((m) => `<div class="vol-row">
+      <span class="vol-name">${esc(m.muscle)}</span>
+      <span class="vol-bar"><span class="vol-done" style="width:${(m.done / max) * 100}%"></span><span class="vol-planned" style="width:${(m.planned / max) * 100}%"></span></span>
+      <span class="vol-num"><b>${m.done}</b>${m.planned ? `<span class="muted"> + ${m.planned}</span>` : ""}</span>
+    </div>`).join("")}
+    <div class="caption"><b>${done}</b> working sets done${wv.sessions_left.length ? `, ${planned} still to come in ${esc(wv.sessions_left.join(", "))}` : ""}. Warm-ups and drop sets aren't counted.</div>`;
+}
+
 // Gym: each workout as its plan session (two-part workouts joined), every exercise against the plan,
 // progress since last time, and the coach's comment. Latest 4, rest behind a toggle.
 function renderLiftSessions(lifting) {
   if (!lifting?.sessions?.length) return;
+  renderWeekVolume(lifting.week_volume);
+  const nf = (n) => Math.round(n).toLocaleString("en-AU");
+  const signed = (n) => `${n > 0 ? "+" : ""}${n}%`;
+  // A session reads like a coach's summary: the headline numbers, the coach's
+  // overall take, then each lift today against the last time this session was done.
+  const stats = (s) => {
+    const t = s.totals;
+    if (!t) return "";
+    const v = t.vs_last;
+    return `<div class="lift-stats">
+      <div><span class="stat-label">Volume</span><b>${nf(t.volume_kg)} kg</b>${v ? `<span class="${v.volume_pct >= 0 ? "up" : "down"}">${signed(v.volume_pct)} vs ${fmtShort(v.date)}</span>${v.same_exercises_pct != null && Math.abs(v.same_exercises_pct - v.volume_pct) >= 5 ? `<span class="muted">${signed(v.same_exercises_pct)} on the same exercises</span>` : ""}` : ""}</div>
+      <div><span class="stat-label">Working sets</span><b>${t.working_sets}${t.drop_sets ? ` + ${t.drop_sets} drop${t.drop_sets > 1 ? "s" : ""}` : ""}</b></div>
+      ${t.minutes ? `<div><span class="stat-label">Duration</span><b>${t.minutes} min</b></div>` : ""}
+    </div>`;
+  };
+  const summaryLine = (s) => {
+    const m = s.summary;
+    const vs = s.totals?.vs_last ? ` vs ${fmtShort(s.totals.vs_last.date)}` : "";
+    if (!m) return "";
+    return [m.improved && `${m.improved} up`, m.same && `${m.same} same`, m.down && `${m.down} lighter`].filter(Boolean).join(" · ") + (m.improved || m.same || m.down ? vs : "");
+  };
   const card = (s) => `
     <details class="lift-session"${s === lifting.sessions[0] ? " open" : ""}>
       <summary>
         <div class="row-date"><b>${relDay(s.date)}</b>${fmtShort(s.date)}</div>
         <div class="row-main">
           <div class="row-title">${esc(s.plan_session ?? s.jefit_name ?? "Workout")}${s.plan_session && s.planned_weekday && asDate(s.date).toLocaleDateString("en-AU", { weekday: "short" }).slice(0, 3) !== s.planned_weekday ? ` <span class="muted">(planned ${s.planned_weekday})</span>` : ""}</div>
-          <div class="row-detail">${s.parts ? `${esc(partsText(s.parts))} · ` : ""}${s.summary ? `${s.summary.on_plan + s.summary.progress_ready} of ${s.exercises.length} on plan · ${s.summary.improved} improved${s.summary.progress_ready ? ` · ${s.summary.progress_ready} ready to add load` : ""}${s.summary.below ? ` · ${s.summary.below} below` : ""}` : ""}${s.frozen ? "" : ' · <span title="Compared with the current plan; sessions are frozen once checked at 7pm">live</span>'}</div>
+          <div class="row-detail">${s.parts ? `${esc(partsText(s.parts))} · ` : ""}${summaryLine(s)}${s.totals?.minutes ? ` · ${s.totals.minutes} min` : ""}</div>
         </div>
         <span class="chev">›</span>
       </summary>
-      ${(s.coach_comments ?? []).map((c, i, all) => `<div class="comment">${all.length > 1 ? `<strong>Part ${i + 1}${i ? "" : " on its own"}:</strong> ` : ""}${esc(c)}</div>`).join("")}
+      ${stats(s)}
+      ${(s.coach_comments ?? []).map((c, i, all) => `<div class="comment lift-comment">${all.length > 1 ? `<strong>Part ${i + 1}${i ? "" : " on its own"}</strong>` : ""}${markdown(c)}</div>`).join("")}
       <div class="table-scroll"><table class="weeks lift-table">
-        <tr><th>Exercise</th><th>Plan</th><th>Done</th><th>Vs plan</th><th>Vs last time</th><th>Next</th></tr>
+        <tr><th>Exercise</th><th>Today</th><th>${s.totals?.vs_last ? `vs ${fmtShort(s.totals.vs_last.date)}` : "vs last time"}</th><th>Next time</th></tr>
         ${s.exercises.map((e) => `<tr><td>${esc(e.exercise)}</td>
-          <td>${e.prescribed.load_kg != null ? `${e.prescribed.load_kg} kg ` : ""}${esc(e.prescribed.sets)} × ${esc(e.prescribed.reps)}</td>
-          <td>${esc(e.done)}</td><td>${liftChip(e.status)}</td><td>${progressText(e.progress)}</td><td>${esc(e.next.text)}</td></tr>`).join("")}
+          <td>${esc(e.done)}${e.drops ? `<div class="muted">drop ${esc(e.drops)}</div>` : ""}</td>
+          <td>${progressText(e.progress && { ...e.progress, text: e.progress.text.replace(/ vs \d+ \w+$/, "") })}</td>
+          <td>${e.status === "progress_ready" ? liftChip(e.status) + " " : ""}${esc(e.next.text)}</td></tr>`).join("")}
       </table></div>
       ${s.missing?.length ? `<div class="caption">Not done: ${esc(s.missing.map((m) => m.exercise).join(", "))}${s === lifting.sessions[0] && !s.parts && s.date >= isoDaysAgo(1) ? ". If you do these as a part 2 today or tomorrow, it joins this workout." : ""}</div>` : ""}
-      ${s.extra?.length ? `<div class="caption">Extra (not in plan): ${esc(s.extra.join(", "))}</div>` : ""}
+      ${s.extra?.length ? `<div class="caption">Also done: ${esc(s.extra.join(", "))}</div>` : ""}
     </details>`;
   const rest = lifting.sessions.slice(4);
-  $("gymList").innerHTML = `<div class="card-head">${label("Sessions vs plan", "dumbbell", "--gym")}<span class="when">JEFIT · last 14 days · <a href="/api/lifting.xlsx">spreadsheet</a></span></div>`
+  $("gymList").innerHTML = `<div class="card-head">${label("Sessions", "dumbbell", "--gym")}<span class="when">JEFIT · last 14 days · <a href="/api/lifting.xlsx">spreadsheet</a></span></div>`
     + lifting.sessions.slice(0, 4).map(card).join("")
     + (rest.length ? `<details class="more"><summary>Show ${rest.length} more</summary>${rest.map(card).join("")}</details>` : "");
 }
@@ -750,7 +809,7 @@ function renderCharts({ weeks, days, health, weights, runs, config }) {
 
 // Data status: each source's last successful update and any error, the next
 // scheduled sync, when the plan was last edited, and a Sync now button.
-const SOURCE_LABELS = { garmin: "Garmin", withings: "Withings", jefit: "JEFIT", rules: "Rules engine", review: "Block review", coach: "Coach note" };
+const SOURCE_LABELS = { garmin: "Garmin", withings: "Withings", jefit: "JEFIT", rules: "Rules engine", review: "Block review", coach: "Coach note", reading: "Morning reading", lifting: "Lifting check", "lift-review": "Gym review" };
 const STALE_HOURS = { garmin: 8, withings: 26, jefit: 26 };
 function renderStatus(status) {
   const latest = status.sources.reduce((a, s) => (!a || s.last_ok > a ? s.last_ok : a), null);
@@ -1152,6 +1211,7 @@ async function main() {
   renderStatus(data.status);
   renderCheckin(data.checkins ?? []);
   renderAlerts(data.alerts);
+  renderReading(data.reading);
   renderHealth(data);
   renderNote(data.note);
   renderWeek(data);

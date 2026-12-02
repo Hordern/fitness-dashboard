@@ -40,31 +40,42 @@
     <!-- One line (overall state, next sync, Sync now) that opens to each source's last update. -->
     <details class="card collapsible status-card" id="dataStatus"><summary class="card-head status-line"><span class="muted">Checking data…</span></summary></details>
 
-    <!-- The four numbers that matter most day to day; sleep, weight and body battery are in Trends. -->
+    <!-- The four numbers that matter most day to day, each against Daniel's own normal,
+         under the morning reading. Sleep, weight and body battery are in Trends. -->
     <section id="fitness">
       <h2>Fitness</h2>
+      <article class="card reading" id="reading" hidden></article>
       <div class="cards cards-4" id="fitnessCards"></div>
     </section>
 
     <section id="training">
       <h2>Training</h2>
-      <!-- What's next first; the week, the block and the history follow. -->
-      <div class="cards cards-2">
-        <div class="card" id="nextCard"></div>
-        <div class="card" id="nextGymCard"></div>
-      </div>
-      <div class="card" id="weekCard"></div>
-      <div class="card" id="blockCard"></div>
-      <div class="cards cards-2">
-        <div class="card">
-          <div class="card-head"><span class="label" style="--c: var(--run)">Weekly volume</span><span class="when">planned vs actual km</span></div>
-          <div class="chart"><canvas id="volumeChart"></canvas></div>
+      <!-- Gym next is always shown. Running sits behind one line while it's paused,
+           and opens to the next run, the week, the block and the two run charts. -->
+      <div class="card" id="nextGymCard"></div>
+      <details class="card collapsible running-card" id="runningCard">
+        <summary class="card-head">
+          <span class="label" style="--c: var(--run)">Running</span>
+          <span class="when"><span id="runningSummary"></span> <span class="chev">›</span></span>
+        </summary>
+        <div class="collapsible-body">
+          <div class="cards cards-2">
+            <div class="card" id="nextCard"></div>
+            <div class="card" id="weekCard"></div>
+          </div>
+          <div class="card" id="blockCard"></div>
+          <div class="cards cards-2">
+            <div class="card">
+              <div class="card-head"><span class="label" style="--c: var(--run)">Weekly volume</span><span class="when">planned vs actual km</span></div>
+              <div class="chart"><canvas id="volumeChart"></canvas></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><span class="label" style="--c: var(--heart)">Avg HR per run</span><span class="when">easy guide &lt;148 bpm</span></div>
+              <div class="chart"><canvas id="hrTrendChart"></canvas></div>
+            </div>
+          </div>
         </div>
-        <div class="card">
-          <div class="card-head"><span class="label" style="--c: var(--heart)">Avg HR per run</span><span class="when">easy guide &lt;148 bpm</span></div>
-          <div class="chart"><canvas id="hrTrendChart"></canvas></div>
-        </div>
-      </div>
+      </details>
       <div class="card">
         <div class="card-head"><span class="label" style="--c: var(--run)">Recent activity</span><span class="when">last 10 days</span></div>
         <div id="activityList"></div>
@@ -81,6 +92,7 @@
         <summary class="card-head" id="gymPlanHead"></summary>
         <div class="collapsible-body" id="gymPlan"></div>
       </details>
+      <div class="card" id="weekVolume" hidden></div>
       <div class="card" id="gymList"></div>
     </section>
 

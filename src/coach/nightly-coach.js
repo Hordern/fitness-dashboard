@@ -13,18 +13,12 @@ import { getSetting, query } from "../db.js";
 import { activeBlock, recentChanges, updatePlanDay } from "../plan/store.js";
 import { blockStatus } from "../plan/status.js";
 import { runsBetween } from "./run-analysis.js";
-import { liftSessionDetail } from "../lifting/session-detail.js";
-import { joinParts } from "../lifting/analysis.js";
 
 const MODEL = process.env.CLAUDE_MODEL ?? "claude-opus-5-5";
 const AUTHOR = "nightly-coach";
 
 const Output = z.object({
   note: z.string().describe("Today's coaching note for the dashboard, markdown, under 250 words. If active_block.review exists, explain it."),
-  lift_reviews: z.array(z.object({
-    session_id: z.string().describe("id of a session in lifting_sessions_to_review"),
-    comment: z.string().describe("A coach's review of the session from its full detail, 4–7 sentences: each key lift against its prescription and its recent history (top set, reps, estimated 1RM trend), rep drop-off and rest times, total volume and duration, Garmin HR, anything skipped, and the specific targets for next time."),
-  })),
   run_reviews: z.array(z.object({
     date: z.string().describe("YYYY-MM-DD of a past plan day listed in reviewable_days"),
     status: z.enum(["done", "flag", "missed"]).describe("done = as planned; flag = happened but needs attention (over distance, HR well over guide…); missed = didn't happen"),
@@ -57,29 +51,9 @@ async function context(day) {
                                 sleep_score, sleep_s, deep_s, rem_s from health_daily where date >= ${since} order by date`),
     weights: await query(`select measured_at::text, weight_kg from weights where measured_at >= ${since} order by measured_at`),
     gym_sessions: await query(`select date::text, name, exercises from gym_sessions where date >= current_date - 14 order by date`),
-    // Sessions checked against the lifting plan (by the lifting check) but not yet commented on.
-    // Each with its full detail: every set and rest, volume, e1RM, drop-off, history, Garmin HR.
-    // A workout done in two parts is one item; a part 1 already reviewed on its
-    // own day comes back joined with its part 2, to review the whole workout.
-    lifting_sessions_to_review: await liftingToReview(),
     lifting_block: (await getSetting("lifting_plan"))?.block ?? null,
     previous_notes: await query(`select date::text, body from coaching_notes where date >= current_date - 7 order by date`),
   };
-}
-
-// Workouts with an unreviewed part, each with its plan check and full detail.
-async function liftingToReview() {
-  const plan = await getSetting("lifting_plan");
-  const rows = await query(`select id, date::text, name, exercises, raw, plan_check, coach_comment from gym_sessions where date >= current_date - 4`);
-  const workouts = plan?.sessions ? joinParts(rows, plan) : rows.map((s) => ({ ...s, parts: [s] }));
-  return Promise.all(workouts.reverse()
-    .filter((w) => w.parts.every((p) => p.plan_check) && w.parts.some((p) => !p.coach_comment) && w.parts.at(-1).date >= new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10))
-    .map(async (w) => ({
-      id: w.parts.at(-1).id, date: w.date, plan_check: w.parts.at(-1).plan_check,
-      ...(w.parts.length > 1 && { parts_note: `Done in ${w.parts.length} parts${w.parts.some((p) => p.coach_comment) ? "; part 1 was reviewed on its own before part 2 was done, review the whole workout now" : ""}` }),
-      part_ids: w.parts.map((p) => p.id),
-      detail: await liftSessionDetail(w, { plan }),
-    })));
 }
 
 export async function runNightlyCoach() {
@@ -103,8 +77,7 @@ export async function runNightlyCoach() {
       content:
         `Today is ${day}. 1) Review each day in reviewable_days using its run in runs_in_detail (everything Garmin recorded, as if you had every screen of the run), ` +
         `which is the run done on run_done_on: a late run (done after its planned day, in the same week) counts for the planned run it made up; treadmill runs count like any run. ` +
-        `compared with the other runs there and the day's recovery and gym data. Comment on each session in lifting_sessions_to_review from its plan_check and full detail ` +
-        `(the lifting plan is double progression; the rules engine already raised any loads). Be specific and quantitative, like a good coach looking at the data with him. ` +
+        `compared with the other runs there and the day's recovery and gym data. Be specific and quantitative, like a good coach looking at the data with him. ` +
         `2) Write today's note: what happened since the last note, how recovery looks (readiness flags), and the next planned session. ` +
         `The rules engine decides plan changes (readiness.actions, active_block.review); explain its decisions, don't make your own. ` +
         `Facts come only from the JSON below; say so when data is missing rather than guessing. ` +
@@ -124,13 +97,6 @@ export async function runNightlyCoach() {
   );
 
   // Apply only what the coach is allowed to touch; anything else is reported, not applied.
-  const partsOf = new Map(data.lifting_sessions_to_review.map((s) => [s.id, s.part_ids]));
-  let lifted = 0;
-  for (const l of out.lift_reviews) {
-    if (!partsOf.has(l.session_id)) continue;
-    await query(`update gym_sessions set coach_comment = $2 where id = any($1) and coach_comment is null`, [partsOf.get(l.session_id), l.comment]);
-    lifted++;
-  }
   const reviewable = new Set(data.reviewable_days.map((d) => d.date));
   const skipped = [];
   let reviewed = 0;
@@ -140,7 +106,7 @@ export async function runNightlyCoach() {
     reviewed++;
   }
 
-  return `note ${out.note.length} chars, ${reviewed} run reviews, ${lifted} lifting comments` +
+  return `note ${out.note.length} chars, ${reviewed} run reviews` +
     (skipped.length ? `, skipped: ${skipped.join("; ")}` : "") +
     `; ${response.usage.input_tokens} in / ${response.usage.output_tokens} out`;
 }

@@ -11,11 +11,16 @@ import { activeBlock } from "./plan/store.js";
 import { blockStatus } from "./plan/status.js";
 import { reviewBlock } from "./coach/review.js";
 import { checkLifting } from "./lifting/coach.js";
+import { reviewLifting } from "./lifting/review.js";
+import { writeReading } from "./health/reading.js";
 
 await syncData();
 
-// Coach runs once a day: on the 7pm sync, or the 10pm one if 7pm failed.
+// The morning reading of the Fitness numbers, once today's readiness has synced.
 const today = localDate();
+await recordSync("reading", () => writeReading(today));
+
+// Coach runs once a day: on the 7pm sync, or the 10pm one if 7pm failed.
 const [{ done }] = await query(
   `select count(*) > 0 as done from sync_runs where source = 'coach' and ok and (started_at at time zone $2)::date = $1`,
   [today, process.env.TZ ?? "Australia/Melbourne"],
@@ -38,6 +43,7 @@ if (localHour() >= COACH_HOUR_LOCAL && !done) {
     return `${review.progress} / ${review.recovery} → ${review.decision}; recommends ${review.recommended_block.type}`;
   });
   await recordSync("lifting", () => checkLifting());
+  await recordSync("lift-review", () => reviewLifting());
   await recordSync("coach", () => runNightlyCoach());
 }
 

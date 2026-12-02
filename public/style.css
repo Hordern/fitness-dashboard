@@ -99,6 +99,15 @@ section:first-of-type h2 { margin-top: 0; }
 .big { font-size: 38px; font-weight: 600; letter-spacing: -0.03em; line-height: 1; }
 .unit { font-size: 15px; font-weight: 600; color: var(--muted); margin-left: 3px; letter-spacing: 0; }
 .caption { font-size: 13px; color: var(--muted); margin-top: 8px; }
+/* Fitness cards: today against your normal */
+.verdict { display: flex; align-items: center; gap: 7px; margin-top: 10px; font-size: 14px; font-weight: 600; color: var(--text); }
+.verdict i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 18%, transparent); }
+.verdict + .caption { margin-top: 4px; }
+.range-text { font: 500 10.5px var(--sans); fill: var(--muted); }
+/* Morning reading */
+.reading { background: linear-gradient(135deg, color-mix(in srgb, var(--coach) 7%, var(--card)), var(--card) 60%); }
+.reading-headline { font: 600 22px/1.25 var(--serif); letter-spacing: -0.01em; }
+.reading-body { margin: 8px 0 0; font-size: 15px; line-height: 1.55; color: color-mix(in srgb, var(--text) 82%, var(--muted)); max-width: 72ch; }
 .chip {
   display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.03em;
   background: color-mix(in srgb, var(--c) 13%, transparent); color: var(--c); vertical-align: middle;
@@ -330,3 +339,24 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 /* Next gym workout: one line per exercise with its target. */
 .next-ex { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
 .next-ex .muted { text-align: right; }
+/* Running, collapsed while it's paused: the cards inside sit flat on the outer card. */
+.running-card .collapsible-body .card { box-shadow: none; border: 1px solid var(--line); margin-bottom: 14px; }
+.running-card .collapsible-body .cards .card { margin-bottom: 0; }
+.running-card .collapsible-body > :last-child { margin-bottom: 0; }
+/* Gym session: headline numbers, the coach's take, then the lifts. */
+.lift-stats { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 4px 0 12px; }
+.lift-stats > div { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.lift-stats b { font-size: 20px; font-weight: 650; }
+.stat-label { color: var(--muted); font-size: 12px; }
+.lift-comment { font-size: 14px; line-height: 1.5; padding: 10px 14px; }
+.lift-comment p { margin: 0 0 6px; color: var(--text); }
+.lift-comment ul { margin: 4px 0 6px; padding-left: 18px; }
+.lift-comment li { margin: 3px 0; }
+.lift-comment > :last-child { margin-bottom: 0; }
+.lift-table .muted { font-size: 12px; }
+/* Sets this week, per muscle. */
+.vol-row { display: grid; grid-template-columns: 96px 1fr 64px; align-items: center; gap: 10px; margin: 7px 0; font-size: 14px; }
+.vol-bar { display: flex; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.vol-done { background: var(--gym); }
+.vol-planned { background: color-mix(in srgb, var(--gym) 28%, transparent); }
+.vol-num { text-align: right; font-variant-numeric: tabular-nums; }

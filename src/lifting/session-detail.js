@@ -11,7 +11,9 @@ const r1 = (n) => (n == null || Number.isNaN(n) ? null : Math.round(n * 10) / 10
 const clock = (epoch) => new Date(epoch * 1000).toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
 // Epley estimate; only meaningful up to ~12 reps, so higher-rep sets aren't used.
 const e1rm = (kg, reps) => (kg > 0 && reps > 0 && reps <= 12 ? r1(kg * (1 + reps / 30)) : null);
-const working = (ex) => (ex.sets ?? []).filter((s) => s.type !== "warm-up" && s.reps > 0);
+// JEFIT set types: "warm-up", "default" (working) and "drop" (extra work after a set, counted on its own).
+const working = (ex) => (ex.sets ?? []).filter((s) => s.type !== "warm-up" && s.type !== "drop" && s.reps > 0);
+const drops = (ex) => (ex.sets ?? []).filter((s) => s.type === "drop" && s.reps > 0);
 
 function exerciseDetail(ex) {
   const sets = ex.sets ?? [];
@@ -21,12 +23,13 @@ function exerciseDetail(ex) {
   return {
     exercise: ex.name,
     sets: sets.map((s, i) => ({
-      kind: s.type === "warm-up" ? "warm-up" : "work",
+      kind: s.type === "warm-up" ? "warm-up" : s.type === "drop" ? "drop" : "work",
       kg: s.weight_kg ?? 0, reps: s.reps,
       // Rest = time since the previous set was logged (JEFIT logs a set when it's ticked off).
       rest_s: i > 0 && s.at && sets[i - 1].at ? s.at - sets[i - 1].at : null,
     })),
     working_sets: work.length,
+    drop_sets: drops(ex).length,
     top_kg: top,
     volume_kg: Math.round(work.reduce((a, s) => a + (s.weight_kg ?? 0) * s.reps, 0)),
     best_e1rm_kg: Math.max(0, ...work.map((s) => e1rm(s.weight_kg, s.reps) ?? 0)) || null,
@@ -92,12 +95,13 @@ export async function liftSessionDetail(session, { plan, history } = {}) {
       working_minutes: sum("workout_time"),
       rest_minutes: sum("rest_time"),
       working_sets: exercises.reduce((a, e) => a + e.working_sets, 0),
+      drop_sets: exercises.reduce((a, e) => a + e.drop_sets, 0),
       volume_kg: exercises.reduce((a, e) => a + e.volume_kg, 0),
       jefit_exertion: parts.length === 1 ? (session.raw?.exertion ?? null) : parts.map((p) => p.raw?.exertion ?? null),
       records_broken: parts.reduce((a, p) => a + (p.raw?.records_broken ?? 0), 0) || null,
     },
     exercises,
-    vs_plan: check && { exercises: check.exercises, missing: check.missing, extra: check.extra, summary: check.summary },
+    vs_plan: check && { exercises: check.exercises, missing: check.missing, extra: check.extra, summary: check.summary, vs_last_same_session: check.totals.vs_last ?? null },
     history: await exerciseHistory(session.exercises.map((e) => e.name), session.date),
   };
 }

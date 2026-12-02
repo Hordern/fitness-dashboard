@@ -1,6 +1,7 @@
 {
   "name": "fitness-dashboard",
   "scripts": {
+    "test": "node --test test/*.test.js",
     "start": "node src/server.js",
     "daily": "node src/daily.js",
     "migrate": "node src/migrate.js",

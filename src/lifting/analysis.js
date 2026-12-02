@@ -6,6 +6,7 @@
 // double progression. The nightly coach adds a comment on top.
 
 import { getSetting, query } from "../db.js";
+import { muscleOf } from "./muscles.js";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const weekday = (iso) => WEEKDAYS[new Date(iso + "T00:00:00Z").getUTCDay()];
@@ -22,8 +23,14 @@ function planExercises(session) {
 // The JEFIT exercise matching a plan exercise, by any of its JEFIT names.
 const matches = (planEx, jefitName) => (planEx.jefit ?? [planEx.name]).some((n) => norm(n) === norm(jefitName));
 
-// Working sets only (warm-ups excluded), as { weight, reps }.
-const workingSets = (ex) => (ex.sets ?? []).filter((s) => s.type !== "warm-up" && s.reps != null).map((s) => ({ weight: s.weight_kg ?? 0, reps: s.reps }));
+// JEFIT tags each set "warm-up", "default" or "drop". Working sets are the
+// default ones; drop sets are extra work after a set and are counted on their own.
+const setsOfType = (ex, isType) => (ex.sets ?? []).filter((s) => isType(s.type) && s.reps != null).map((s) => ({ weight: s.weight_kg ?? 0, reps: s.reps }));
+const workingSets = (ex) => setsOfType(ex, (t) => t !== "warm-up" && t !== "drop");
+const dropSets = (ex) => setsOfType(ex, (t) => t === "drop");
+const volume = (sets) => sets.reduce((a, s) => a + s.weight * s.reps, 0);
+const r1 = (n) => Math.round(n * 10) / 10;
+const fmtDate = (iso) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-AU", { day: "numeric", month: "short", timeZone: "UTC" });
 
 // Which plan session a JEFIT session is. Each shared exercise scores up to 1,
 // less the further its load is from that session's prescription (so a B-day
@@ -49,9 +56,11 @@ export function classify(session, plan) {
 }
 
 // One exercise against its prescription: load, sets, reps in range, progress
-// since the previous time, and the next target (double progression: when every
-// prescribed set reaches the top of the range, add `step_kg`; otherwise beat the reps).
-function compareExercise(pe, je, previous) {
+// since the last time this plan session was done (`last`: { date, exercise or null }),
+// and the next target (double progression: when every prescribed set reaches the
+// top of the range, add `step_kg`; otherwise beat the reps).
+function compareExercise(pe, je, last) {
+  const previous = last?.exercise;
   const sets = workingSets(je);
   const atLoad = pe.load_kg ? sets.filter((s) => s.weight >= pe.load_kg * (1 - LOAD_TOLERANCE)) : sets;
   const top = sets.length ? Math.max(...sets.map((s) => s.weight)) : null;
@@ -65,38 +74,46 @@ function compareExercise(pe, je, previous) {
   let status = "on_plan";
   if (!sets.length) status = "missed";
   else if (pe.load_kg && top < pe.load_kg * (1 - LOAD_TOLERANCE)) status = "under_load";
-  else if (setsDone < (pe.sets_min ?? pe.sets) || inRange < setsDone) status = "below_range";
+  else if (inRange < setsDone) status = "below_range";
+  else if (setsDone < (pe.sets_min ?? pe.sets)) status = "fewer_sets";
   if (allAtTop) status = "progress_ready";
 
-  // Progress vs the last time this exercise was done in the same plan session.
+  // Progress vs the last time this plan session was done.
   let progress = null;
+  if (last && !previous) progress = { kind: "back", text: `not done ${fmtDate(last.date)}` };
   if (previous) {
     const prevSets = workingSets(previous);
     const prevTop = prevSets.length ? Math.max(...prevSets.map((s) => s.weight)) : null;
     const repsAt = (ss, w) => ss.filter((s) => s.weight >= w).reduce((a, s) => a + s.reps, 0);
     if (top != null && prevTop != null) {
       progress = top > prevTop
-        ? { kind: "load_up", text: `+${Math.round((top - prevTop) * 10) / 10} kg vs last time` }
+        ? { kind: "load_up", text: `+${r1(top - prevTop)} kg vs ${fmtDate(last.date)}` }
         : top < prevTop
-          ? { kind: "load_down", text: `${Math.round((top - prevTop) * 10) / 10} kg vs last time` }
+          ? { kind: "load_down", text: `${r1(top - prevTop)} kg vs ${fmtDate(last.date)}` }
           : repsAt(sets, top) > repsAt(prevSets, top)
-            ? { kind: "reps_up", text: `+${repsAt(sets, top) - repsAt(prevSets, top)} reps at ${top} kg` }
+            ? { kind: "reps_up", text: `+${repsAt(sets, top) - repsAt(prevSets, top)} reps at ${top} kg vs ${fmtDate(last.date)}` }
             : repsAt(sets, top) < repsAt(prevSets, top)
-              ? { kind: "reps_down", text: `${repsAt(sets, top) - repsAt(prevSets, top)} reps at ${top} kg` }
-              : { kind: "same", text: "same as last time" };
+              ? { kind: "reps_down", text: `${repsAt(sets, top) - repsAt(prevSets, top)} reps at ${top} kg vs ${fmtDate(last.date)}` }
+              : { kind: "same", text: `same as ${fmtDate(last.date)}` };
     }
   }
 
+  // Working above the prescribed load means the plan is behind: beat the reps at the heavier weight.
+  const heavier = pe.load_kg && top > pe.load_kg * (1 + LOAD_TOLERANCE);
   const next = !pe.load_kg
     ? { load_kg: null, text: allAtTop ? "add load or reps" : `aim for ${pe.reps_max} reps on every set` }
     : allAtTop
-      ? { load_kg: Math.round((pe.load_kg + (pe.step_kg ?? 2.5)) * 10) / 10, text: `${Math.round((pe.load_kg + (pe.step_kg ?? 2.5)) * 10) / 10} kg next time` }
-      : { load_kg: pe.load_kg, text: `stay at ${pe.load_kg} kg, beat the reps` };
+      ? { load_kg: r1(pe.load_kg + (pe.step_kg ?? 2.5)), text: `${r1(pe.load_kg + (pe.step_kg ?? 2.5))} kg next time` }
+      : heavier
+        ? { load_kg: pe.load_kg, text: `stay at ${top} kg, beat the reps (plan says ${pe.load_kg} kg)` }
+        : { load_kg: pe.load_kg, text: `stay at ${pe.load_kg} kg, beat the reps` };
+  const drops = dropSets(je);
 
   return {
     exercise: pe.name, part: pe.part,
     prescribed: { load_kg: pe.load_kg, load_note: pe.load_note, sets: pe.sets_min === pe.sets_max || !pe.sets_min ? `${pe.sets ?? pe.sets_max}` : `${pe.sets_min}–${pe.sets_max}`, reps: `${pe.reps_min}–${pe.reps_max}` },
     done: sets.map((s) => `${s.weight || "BW"}×${s.reps}`).join(", "),
+    drops: drops.length ? drops.map((s) => `${s.weight || "BW"}×${s.reps}`).join(", ") : undefined,
     status, progress, next,
   };
 }
@@ -161,7 +178,33 @@ const summarise = (exercises) => ({
   progress_ready: exercises.filter((e) => e.status === "progress_ready").length,
   below: exercises.filter((e) => ["below_range", "under_load"].includes(e.status)).length,
   improved: exercises.filter((e) => ["load_up", "reps_up"].includes(e.progress?.kind)).length,
+  same: exercises.filter((e) => e.progress?.kind === "same").length,
+  down: exercises.filter((e) => ["load_down", "reps_down"].includes(e.progress?.kind)).length,
 });
+
+// Working volume (warm-ups and drops excluded), working and drop sets, and the
+// change vs the last time this plan session was done: in total, and on only the
+// exercises done both times (so added or skipped exercises don't flatter it).
+function sessionTotals(session, lastSession) {
+  const vol = (s, names) => r1(s.exercises.filter((e) => !names || names.has(norm(e.name))).reduce((a, e) => a + volume(workingSets(e)), 0));
+  const totals = {
+    volume_kg: Math.round(vol(session)),
+    working_sets: session.exercises.reduce((a, e) => a + workingSets(e).length, 0),
+    drop_sets: session.exercises.reduce((a, e) => a + dropSets(e).length, 0),
+  };
+  if (!lastSession) return totals;
+  const pct = (a, b) => (b ? Math.round((a / b - 1) * 1000) / 10 : null);
+  const shared = new Set(session.exercises.map((e) => norm(e.name)).filter((n) => lastSession.exercises.some((e) => norm(e.name) === n)));
+  return {
+    ...totals,
+    vs_last: {
+      date: lastSession.date,
+      volume_kg: Math.round(vol(lastSession)),
+      volume_pct: pct(vol(session), vol(lastSession)),
+      same_exercises_pct: pct(vol(session, shared), vol(lastSession, shared)),
+    },
+  };
+}
 
 const clock = (epoch) => new Date(epoch * 1000).toLocaleTimeString("en-GB", { timeZone: process.env.TZ ?? "Australia/Melbourne", hour: "2-digit", minute: "2-digit" });
 
@@ -171,20 +214,13 @@ export function analyseSession(session, plan, history) {
   const cls = classify(session, plan);
   if (!cls) return { date: session.date, jefit_name: session.name, plan_session: null, exercises: [], extra: session.exercises.map((e) => e.name) };
   const exs = planExercises(cls.session);
-  const previousOf = (pe) => {
-    for (const h of history) {
-      if (h.date >= session.date) continue;
-      const hc = classify(h, plan);
-      if (hc?.session.name !== cls.session.name) continue;
-      const je = h.exercises.find((e) => matches(pe, e.name));
-      if (je) return je;
-    }
-    return null;
-  };
+  // The last time this plan session was done (e.g. the last Arms A).
+  const lastSession = history.find((h) => h.date < session.date && classify(h, plan)?.session.name === cls.session.name) ?? null;
+  const lastOf = (pe) => lastSession && { date: lastSession.date, exercise: lastSession.exercises.find((e) => matches(pe, e.name)) ?? null };
   const exercises = exs
     .map((pe) => {
       const je = session.exercises.find((e) => matches(pe, e.name));
-      return je ? compareExercise(pe, je, previousOf(pe)) : null;
+      return je ? compareExercise(pe, je, lastOf(pe)) : null;
     })
     .filter(Boolean);
   const extra = session.exercises.filter((je) => !exs.some((pe) => matches(pe, je.name))).map((e) => e.name);
@@ -193,6 +229,7 @@ export function analyseSession(session, plan, history) {
     date: session.date, jefit_name: session.name, plan_session: cls.session.name, planned_weekday: cls.session.weekday,
     exercises, missing, extra,
     summary: summarise(exercises),
+    totals: sessionTotals(session, lastSession),
   };
 }
 
@@ -201,8 +238,9 @@ export function analyseSession(session, plan, history) {
 export async function recentLifting(days = 14) {
   const plan = await getLiftingPlan();
   if (!plan?.sessions) return { plan: plan ?? null, sessions: [] };
-  const rows = await query(`select id, date::text, name, exercises, raw->'date' as raw_date, coach_comment, plan_check from gym_sessions where date >= current_date - $1::int - 60`, [days]);
-  const history = joinParts(rows.map(({ raw_date, ...s }) => ({ ...s, raw: { date: raw_date } })), plan);
+  const rows = await query(`select id, date::text, name, exercises, raw->'date' as raw_date, raw->'total_time' as total_time, coach_comment, plan_check from gym_sessions where date >= current_date - $1::int - 60`, [days]);
+  const history = joinParts(rows.map(({ raw_date, total_time, ...s }) => ({ ...s, raw: { date: raw_date, total_time } })), plan);
+  const minutes = (w) => (w.parts.some((p) => p.raw.total_time) ? Math.round(w.parts.reduce((a, p) => a + Number(p.raw.total_time ?? 0), 0) / 60) : null);
   const cutoff = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
   // A checked workout keeps the comparison frozen on the night it was checked;
   // others are compared with the current plan (marked live).
@@ -212,8 +250,49 @@ export async function recentLifting(days = 14) {
     coach_comments: [...new Set(w.parts.map((p) => p.coach_comment).filter(Boolean))],
     parts: w.parts.length > 1 ? w.parts.map((p) => ({ date: p.date, time: clock(startOf(p)) })) : undefined,
     ...(isFrozen(w) ? { ...w.parts.at(-1).plan_check, frozen: true } : { ...checkWorkout(w, plan, history).check, frozen: false }),
+    // Totals are facts about the sets, so they're always worked out fresh.
+    totals: { ...analyseSession(w, plan, history).totals, minutes: minutes(w) },
   }));
-  return { plan, sessions };
+  return { plan, sessions, week_volume: weekVolume(plan, history, localToday()) };
+}
+
+const localToday = () => new Date().toLocaleDateString("en-CA", { timeZone: process.env.TZ ?? "Australia/Melbourne" });
+const WEEK_ORDER = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+// Working sets per muscle this week (Mon–Sun): done so far, and still to come in
+// the plan sessions not done yet (at their prescribed sets), so a coach can see
+// what the rest of the week needs. `workouts` are joined workouts (joinParts).
+export function weekVolume(plan, workouts, today) {
+  const d = new Date(today + "T00:00:00Z");
+  const monday = new Date(d - ((d.getUTCDay() + 6) % 7) * 86_400_000).toISOString().slice(0, 10);
+  const all = plan.sessions.flatMap(planExercises);
+  const nameOf = (je) => all.find((pe) => matches(pe, je.name))?.name ?? je.name;
+  const rows = new Map();
+  const add = (muscle, field, n) => {
+    const r = rows.get(muscle) ?? { muscle, done: 0, planned: 0 };
+    r[field] += n;
+    rows.set(muscle, r);
+  };
+  const unmapped = new Set();
+  const thisWeek = workouts.filter((w) => w.date >= monday && w.date <= today);
+  for (const w of thisWeek) for (const je of w.exercises) {
+    const sets = workingSets(je).length;
+    if (!sets) continue;
+    const muscle = muscleOf(nameOf(je)) ?? muscleOf(je.name);
+    if (!muscle) unmapped.add(je.name);
+    add(muscle ?? "Other", "done", sets);
+  }
+  const doneNames = new Set(thisWeek.map((w) => classify(w, plan)?.session.name).filter(Boolean));
+  const todayIdx = WEEK_ORDER.indexOf(WEEKDAYS[d.getUTCDay()]);
+  const left = plan.sessions.filter((ps) => !doneNames.has(ps.name) && WEEK_ORDER.indexOf(ps.weekday) >= todayIdx);
+  for (const ps of left) for (const pe of planExercises(ps)) add(muscleOf(pe.name) ?? "Other", "planned", pe.sets_max ?? pe.sets ?? pe.sets_min ?? 0);
+  return {
+    from: monday,
+    sessions_done: [...doneNames],
+    sessions_left: left.map((ps) => `${ps.name} (${ps.weekday})`),
+    muscles: [...rows.values()].map((r) => ({ ...r, total: r.done + r.planned })).sort((a, b) => b.total - a.total),
+    unmapped: [...unmapped],
+  };
 }
 
 // This week (Mon–Sun) against the weekly template: which plan sessions are done.

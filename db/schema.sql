@@ -204,3 +204,13 @@ alter table activities add column if not exists is_run boolean generated always 
 -- Null = an extra, unplanned run. plan_assigned_at is set once it's decided.
 alter table activities add column if not exists plan_date date;
 alter table activities add column if not exists plan_assigned_at timestamptz;
+
+-- The morning reading of the Fitness numbers (src/health/reading.js): one per
+-- day, written once Garmin's wake-up readiness has synced.
+create table if not exists daily_readings (
+  date       date primary key,
+  headline   text not null,
+  body       text not null,
+  model      text,
+  created_at timestamptz not null default now()
+);

@@ -1,0 +1,107 @@
+// Gym analysis (src/lifting/analysis.js): pure functions, no database.
+// Run with `npm test`.
+process.env.DATABASE_URL ??= "postgres://test@localhost/none"; // db.js needs one set; nothing connects
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+const { analyseSession, joinParts, weekVolume } = await import("../src/lifting/analysis.js");
+
+const ex = (name, jefit, load_kg, sets, reps_min, reps_max) => ({ name, jefit: [jefit], load_kg, step_kg: 2.5, sets_min: sets, sets_max: sets, reps_min, reps_max });
+const plan = {
+  sessions: [
+    { name: "Arms A", weekday: "Wed", parts: [{ name: "Main", exercises: [
+      ex("Close-grip bench", "Barbell Bench Press (Close Grip)", 62.5, 3, 8, 12),
+      ex("V-bar pushdown", "Cable Tricep Pushdown (V-Bar)", 38.6, 3, 10, 12),
+      ex("Cable lateral raise", "Cable Lateral Raise", 6.8, 3, 12, 15),
+      ex("Overhead extension", "Cable Rope Overhead Tricep Extension", 18.1, 3, 12, 15),
+    ] }] },
+    { name: "Arms B", weekday: "Sat", parts: [{ name: "Main", exercises: [
+      ex("Close-grip bench", "Barbell Bench Press (Close Grip)", 52.5, 3, 15, 20),
+    ] }] },
+  ],
+};
+const set = (type, weight_kg, reps) => ({ type, weight_kg, reps });
+const W = (kg, reps) => set("default", kg, reps);
+let nextId = 1;
+const session = (date, exercises) => ({ id: nextId++, date, name: "Arms", raw: { date: Date.parse(date) / 1000 + nextId }, exercises });
+
+const lastA = session("2026-11-25", [
+  { name: "Barbell Bench Press (Close Grip)", sets: [set("warm-up", 40, 12), W(62.5, 13), W(62.5, 11), W(62.5, 11), set("drop", 50, 5)] },
+  { name: "Cable Tricep Pushdown (V-Bar)", sets: [W(34, 18), W(36.3, 14), W(36.3, 13)] },
+  { name: "Cable Lateral Raise", sets: [W(6.8, 17), W(9.1, 8), W(9.1, 8)] },
+]);
+const armsB = session("2026-11-28", [
+  { name: "Barbell Bench Press (Close Grip)", sets: [W(52.5, 19), W(52.5, 17), W(52.5, 18)] },
+  { name: "Cable Rope Overhead Tricep Extension", sets: [W(15.9, 13), W(15.9, 14), W(15.9, 14)] },
+]);
+const today = session("2026-12-02", [
+  { name: "Barbell Bench Press (Close Grip)", sets: [set("warm-up", 50, 8), W(62.5, 13), W(62.5, 12), W(62.5, 11), set("drop", 50, 6)] },
+  { name: "Cable Tricep Pushdown (V-Bar)", sets: [W(34, 16), W(36.3, 14), W(36.3, 15)] },
+  { name: "Cable Lateral Raise", sets: [W(6.8, 14), W(9.1, 9), W(9.1, 9), set("drop", 4.5, 8)] },
+  { name: "Cable Rope Overhead Tricep Extension", sets: [W(18.1, 14), W(18.1, 14), W(18.1, 14)] },
+]);
+const history = [today, armsB, lastA].map((s) => ({ ...s, parts: [s] }));
+const check = analyseSession(today, plan, history);
+const byName = (n) => check.exercises.find((e) => e.exercise === n);
+
+test("classifies today as Arms A", () => assert.equal(check.plan_session, "Arms A"));
+
+test("drop sets are not working sets and can't cause a below-range flag", () => {
+  const bench = byName("Close-grip bench");
+  assert.equal(bench.done, "62.5×13, 62.5×12, 62.5×11");
+  assert.equal(bench.drops, "50×6");
+  assert.notEqual(bench.status, "below_range");
+});
+
+test("compares A with the last A, not the B session in between, and names the date", () => {
+  assert.equal(byName("Close-grip bench").progress.text, "+1 reps at 62.5 kg vs 25 Nov");
+  assert.equal(byName("V-bar pushdown").progress.text, "+2 reps at 36.3 kg vs 25 Nov");
+});
+
+test("an exercise skipped last time says so instead of comparing with an older session", () => {
+  assert.equal(byName("Overhead extension").progress.kind, "back");
+  assert.equal(byName("Overhead extension").progress.text, "not done 25 Nov");
+});
+
+test("working above the prescribed load sets the next target at the heavier weight", () => {
+  assert.match(byName("Cable lateral raise").next.text, /^stay at 9\.1 kg, beat the reps \(plan says 6\.8 kg\)$/);
+});
+
+test("session totals exclude warm-ups and drops, and compare like with like", () => {
+  const t = check.totals;
+  assert.equal(t.working_sets, 12);
+  assert.equal(t.drop_sets, 2);
+  assert.equal(t.vs_last.date, "2026-11-25");
+  // Same exercises only (bench, pushdown, lateral): 62.5×36 + 34×16 + 36.3×29 + 6.8×14 + 9.1×18 vs last A.
+  const now = 62.5 * 36 + 34 * 16 + 36.3 * 29 + 6.8 * 14 + 9.1 * 18;
+  const before = 62.5 * 35 + 34 * 18 + 36.3 * 27 + 6.8 * 17 + 9.1 * 16;
+  assert.equal(t.vs_last.same_exercises_pct, Math.round((now / before - 1) * 1000) / 10);
+});
+
+test("a workout split into two sessions on the same day is joined once", () => {
+  const p1 = session("2026-12-09", [{ name: "Barbell Bench Press (Close Grip)", sets: [W(62.5, 12), W(62.5, 12), W(62.5, 12)] }]);
+  const p2 = session("2026-12-09", [{ name: "Cable Lateral Raise", sets: [W(6.8, 15), W(6.8, 15), W(6.8, 15)] }]);
+  const workouts = joinParts([p2, p1], plan);
+  assert.equal(workouts.length, 1);
+  assert.equal(workouts[0].parts.length, 2);
+  assert.deepEqual(workouts[0].exercises.map((e) => e.name), ["Barbell Bench Press (Close Grip)", "Cable Lateral Raise"]);
+});
+
+test("a repeat of the same workout on the same day is not joined", () => {
+  const a = session("2026-12-16", [{ name: "Barbell Bench Press (Close Grip)", sets: [W(62.5, 12)] }]);
+  const b = session("2026-12-16", [{ name: "Barbell Bench Press (Close Grip)", sets: [W(62.5, 12)] }]);
+  assert.equal(joinParts([a, b], plan).length, 2);
+});
+
+test("weekly sets: done since Monday, plus planned sessions still to come", () => {
+  const wv = weekVolume(plan, history, "2026-12-02"); // a Wednesday
+  assert.equal(wv.from, "2026-11-30");
+  const triceps = wv.muscles.find((m) => m.muscle === "Triceps");
+  assert.equal(triceps.done, 9); // bench 3 + pushdown 3 + overhead 3; last week's sessions excluded
+  assert.equal(triceps.planned, 3); // Arms B on Saturday
+  assert.deepEqual(wv.sessions_left, ["Arms B (Sat)"]);
+});
+
+test("weekly sets: Sunday belongs to the week that started the Monday before", () => {
+  assert.equal(weekVolume(plan, history, "2026-12-06").from, "2026-11-30");
+});

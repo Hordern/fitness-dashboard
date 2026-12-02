@@ -8,8 +8,7 @@ export const DASHBOARD = {
     { label: "3 months", days: 92 },
   ],
   default_range_days: 31, // the pill selected when the page opens
-  card_trend_days: 14, // the small trend lines on the Fitness cards
 };
 
-// The longest period any chart or card can show.
-export const maxHistoryDays = Math.max(DASHBOARD.card_trend_days, ...DASHBOARD.chart_ranges.map((r) => r.days));
+// The longest period any chart can show.
+export const maxHistoryDays = Math.max(...DASHBOARD.chart_ranges.map((r) => r.days));

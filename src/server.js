@@ -14,6 +14,8 @@ import { localDate, nextSync } from "./schedule.js";
 import { TYPE_LABEL } from "./coach/review.js";
 import { liftingBlock, recentLifting, weekAdherence } from "./lifting/analysis.js";
 import { DASHBOARD, maxHistoryDays } from "./dashboard-config.js";
+import { healthInsights } from "./health/insights.js";
+import { latestReading } from "./health/reading.js";
 import { liftingWorkbook } from "./lifting/workbook.js";
 import { mountAuth, requireAuth } from "./auth.js";
 import { ask, closeChat, latestChat } from "./coach/ask.js";
@@ -119,6 +121,8 @@ app.get("/api/dashboard", async (_req, res, next) => {
       gymPlan, gymLastDone: Object.fromEntries(lastByDay.map((r) => [r.name, r.last])), block, runningBlock, planChanges, liftingPlan, status, checkins, readiness: readiness ?? null,
       blockProgress: await blockProgress(runningBlock),
       lifting: await liftingSummary(),
+      insights: await healthInsights(),
+      reading: await latestReading(),
     });
   } catch (err) {
     next(err);
@@ -226,10 +230,10 @@ async function dataStatus() {
 // Lifting: the plan, the lifting block (week, key lifts), this week's sessions
 // against the weekly template, and recent sessions compared with the plan.
 async function liftingSummary() {
-  const { plan, sessions } = await recentLifting(14);
+  const { plan, sessions, week_volume } = await recentLifting(14);
   if (!plan?.sessions) return null;
   const today = localDate();
-  return { plan, block: await liftingBlock(plan, today), week: weekAdherence(plan, sessions, today), sessions };
+  return { plan, block: await liftingBlock(plan, today), week: weekAdherence(plan, sessions, today), week_volume, sessions };
 }
 
 // The active block's label ("Base block 1 · Week 1 of 3 · Build") and minutes
