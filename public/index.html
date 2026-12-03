@@ -10,7 +10,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="loading">
 <div class="backdrop" aria-hidden="true"></div>
 
 <div class="layout">
@@ -37,9 +37,6 @@
 
     <div id="alerts"></div>
 
-    <!-- One line (overall state, next sync, Sync now) that opens to each source's last update. -->
-    <details class="card collapsible status-card" id="dataStatus"><summary class="card-head status-line"><span class="muted">Checking data…</span></summary></details>
-
     <!-- Home (feedback v1.3): the four recovery numbers against Daniel's own normal,
          today's intelligence, then decisions beside discovery and body composition
          beside training. Each summary links to its full view further down. -->
@@ -56,6 +53,9 @@
         <article class="card" id="trainingSummary"></article>
       </div>
       <article class="card" id="goalsCard"></article>
+      <!-- Last on the homepage (v1.5 A1): one line (overall state, next sync, Sync now)
+           that opens to each source's last update. -->
+      <details class="card collapsible status-card" id="dataStatus"><summary class="card-head status-line"><span class="muted">Checking data…</span></summary></details>
     </section>
 
     <section id="training">
@@ -127,16 +127,24 @@
       </div>
       <div class="cards cards-2">
         <div class="card">
-          <div class="card-head"><span class="label" style="--c: var(--heart)">Resting HR &amp; HRV</span></div>
+          <div class="card-head"><span class="label" style="--c: var(--heart)">Resting HR</span><span class="when">bpm, daily</span></div>
+          <div class="chart"><canvas id="rhrChart"></canvas></div>
+          <p class="caption" id="rhrNote"></p>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="label" style="--c: var(--hrv)">HRV</span><span class="when">ms, overnight</span></div>
           <div class="chart"><canvas id="hrvChart"></canvas></div>
+          <p class="caption" id="hrvNote"></p>
         </div>
         <div class="card">
           <div class="card-head"><span class="label" style="--c: var(--ready)">Readiness &amp; acute load</span></div>
           <div class="chart"><canvas id="readinessChart"></canvas></div>
+          <p class="caption" id="readinessNote"></p>
         </div>
         <div class="card">
           <div class="card-head"><span class="label" style="--c: var(--weight)">Weight</span><span class="when" id="weightWhen"></span></div>
           <div class="chart"><canvas id="weightChart"></canvas></div>
+          <p class="caption">Dots: one mean per day (same-day weigh-ins averaged). Line: 7-day average, shown once 3 days are weighed. A single weigh-in swings with water and food.</p>
         </div>
         <div class="card">
           <div class="card-head"><span class="label" style="--c: var(--sleep)">Sleep stages</span></div>
@@ -153,6 +161,15 @@
 
       <!-- Action centre (src/actions/): decisions, questions, changes being watched. -->
       <article class="card" id="actionCentre"></article>
+
+      <!-- Goals: the same goals as the homepage card, with revise and close (src/memory/store.js). -->
+      <details class="card collapsible" id="coachGoals">
+        <summary class="card-head">
+          <span class="label" style="--c: var(--accent)">Goals</span>
+          <span class="when" id="coachGoalsWhen">measurable goals <span class="chev">›</span></span>
+        </summary>
+        <div class="collapsible-body" id="coachGoalsBody"></div>
+      </details>
 
       <!-- Discovery (src/discovery/): findings from the data, and personal experiments. -->
       <details class="card collapsible" id="discoveryCard">
@@ -225,6 +242,7 @@
             <button class="icon-btn" id="askNew" title="New chat" aria-label="New chat">↺</button></span>
         </div>
         <div class="caption" id="askIntro"></div>
+        <div class="caption ask-sources" id="askSources"></div>
         <div id="askLog" class="chat-log"></div>
         <div id="askThumbs" class="thumbs"></div>
         <form id="askForm" class="chat-form">

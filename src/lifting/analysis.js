@@ -326,6 +326,17 @@ export async function recentLifting(days = 14) {
     if (hold) e.held = { id: hold.id, text: hold.text, text_shown: suspendedText(hold) };
     if (maybe) e.suggested_hold = { id: maybe.id, text: maybe.text };
   }
+  // Each logged exercise carries its plan prescription's standing, so the Gym
+  // page can tell approved targets from inferred ones (v1.5 A2): `provisional`
+  // when the prescription was derived from past sessions and not yet confirmed.
+  for (const s of sessions) {
+    const ps = plan?.sessions.find((x) => x.name === s.plan_session);
+    for (const e of s.exercises ?? []) {
+      const pe = ps?.parts.flatMap((p) => p.exercises).find((x) => x.name === e.exercise);
+      if (pe?.derived) e.provisional = pe.derived;
+      if (pe?.suggested_hold) e.suggested_hold = pe.suggested_hold;
+    }
+  }
   const shown = (h) => ({ id: h.id, exercise: h.exercise, text: h.text, review_on: h.review_on, text_shown: suspendedText(h) });
   return { plan, sessions, week_volume: weekVolume(plan, history, today), holds: holds.map(shown), suggested_holds: suggested.map(shown) };
 }

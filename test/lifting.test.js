@@ -130,6 +130,29 @@ test("a workout split into two sessions on the same day is joined once", () => {
   assert.deepEqual(workouts[0].exercises.map((e) => e.name), ["Barbell Bench Press (Close Grip)", "Cable Lateral Raise"]);
 });
 
+// v1.5 A3 fixture: Arms B split over Saturday and Sunday is one workout, not two.
+test("a workout split over Saturday and Sunday is joined into one", () => {
+  const armsPlan = { sessions: [
+    { name: "Arms A", weekday: "Wed", parts: [{ name: "Main", exercises: [ex("Close-grip bench", "Barbell Bench Press (Close Grip)", 62.5, 3, 8, 12), ex("V-bar pushdown", "Cable Tricep Pushdown (V-Bar)", 38.6, 3, 10, 12)] }] },
+    { name: "Arms B", weekday: "Sat", parts: [{ name: "Main", exercises: [
+      ex("Close-grip bench", "Barbell Bench Press (Close Grip)", 52.5, 3, 15, 20), ex("Cable curl", "Cable Curl", 25, 3, 12, 15),
+      ex("Hammer curl", "Dumbbell Hammer Curl", 14, 3, 12, 15), ex("Rope pushdown", "Cable Rope Pushdown", 25, 3, 15, 20),
+    ] }] },
+  ] };
+  const sat = session("2026-11-28", [
+    { name: "Barbell Bench Press (Close Grip)", sets: [W(52.5, 19), W(52.5, 17), W(52.5, 18)] },
+    { name: "Cable Curl", sets: [W(25, 14), W(25, 13), W(25, 12)] },
+  ]);
+  const sun = session("2026-11-29", [
+    { name: "Dumbbell Hammer Curl", sets: [W(14, 15), W(14, 14), W(14, 13)] },
+    { name: "Cable Rope Pushdown", sets: [W(25, 18), W(25, 17), W(25, 16)] },
+  ]);
+  const workouts = joinParts([sun, sat], armsPlan);
+  assert.equal(workouts.length, 1);
+  assert.equal(workouts[0].parts.length, 2);
+  assert.equal(workouts[0].exercises.length, 4);
+});
+
 test("a repeat of the same workout on the same day is not joined", () => {
   const a = session("2026-12-16", [{ name: "Barbell Bench Press (Close Grip)", sets: [W(62.5, 12)] }]);
   const b = session("2026-12-16", [{ name: "Barbell Bench Press (Close Grip)", sets: [W(62.5, 12)] }]);

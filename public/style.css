@@ -1,42 +1,43 @@
-/* Palette from horderns.com (warm stone, ink, pink accent), layout after Apple's
-   Health app. Each health category has one colour, used for its label, gauge
-   and chart line, so a metric reads the same everywhere on the page. */
+/* Visual system from the v1.5 roadmap (A2): page #F5F7F8, surface #FFFFFF,
+   ink #172D40, accent #398574, information #648DAD, attention #BD9753, and red
+   only for meaningful warnings. Each health category keeps one colour for its
+   label, gauge and chart line, chosen to sit with that palette; none of them
+   is red, so red always means "look at this". Layout after Apple's Health app. */
 :root {
-  /* Always light: the warm, bright look is the point, even on a device set to dark mode. */
+  /* Always light, even on a device set to dark mode. */
   color-scheme: light;
-  --bg: #edeae4;
-  --card: #fffefc;
-  --text: #1c1917;
-  --muted: #6d6660;
-  --line: #e6e2db;
-  --track: #efebe5;
-  --accent: #ec4067;
-  --shadow: 0 1px 2px rgba(28, 25, 23, 0.04), 0 6px 20px rgba(28, 25, 23, 0.05);
+  --bg: #f5f7f8;
+  --card: #ffffff;
+  --text: #172d40;
+  --muted: #5b6b7a;
+  --line: #e3e8ec;
+  --track: #eef2f4;
+  --accent: #398574;
+  --shadow: 0 1px 2px rgba(23, 45, 64, 0.05), 0 6px 20px rgba(23, 45, 64, 0.06);
 
-  --heart: #d6335a;
-  --hrv: #8a3f9f;
-  --ready: #3fa66b;
-  --sleep: #4f5bb3;
-  --weight: #c9744a;
-  --load: #b0812a;
-  --run: #2e8f5e;
-  --gym: #0a66c2;
-  --coach: #ec4067;
+  --heart: #a0527e;
+  --hrv: #6c5ba7;
+  --ready: #398574;
+  --sleep: #4a6aa5;
+  --weight: #b46f3c;
+  --load: #9b7a2f;
+  --run: #2f7f68;
+  --gym: #3f6f9c;
+  --coach: #398574;
 
-  --ok: #3fa66b;
-  --warn: #d38a1b;
-  --bad: #d6335a;
-  --info: #5b7fa6;       /* neutral information */
-  --attention: #b8873a;  /* needs a look, not alarming */
+  --ok: #398574;
+  --warn: #bd9753;       /* attention */
+  --bad: #c0392b;        /* warnings only */
+  --info: #648dad;       /* neutral information */
+  --attention: #bd9753;  /* needs a look, not alarming */
 
   /* Shared sizes (feedback v1.3). */
   --radius: 16px;
   --gap: 16px;
 
-  /* Header wash: peach → rose → sage, soft over the stone background. */
-  --wash: radial-gradient(70% 130% at 0% 0%, #f3d2bf 0%, transparent 62%),
-          radial-gradient(60% 130% at 50% 0%, #f6c9d5 0%, transparent 62%),
-          radial-gradient(60% 130% at 100% 0%, #cfe3d3 0%, transparent 62%);
+  /* Header wash: a faint accent and information tint over the page colour. */
+  --wash: radial-gradient(60% 120% at 0% 0%, #dcebe6 0%, transparent 60%),
+          radial-gradient(60% 120% at 100% 0%, #dfe8f0 0%, transparent 60%);
 
   --serif: "Cormorant Garamond", Georgia, serif;
   --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
@@ -82,8 +83,8 @@ main { min-width: 0; padding-top: 36px; }
   background: var(--text); color: var(--bg); font: 600 32px/1 var(--serif);
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--card) 65%, transparent);
 }
-h1 { font: 500 46px/1 var(--serif); margin: 0 0 6px; letter-spacing: -0.015em; }
-h2 { font: 600 28px/1.1 var(--serif); margin: 40px 0 14px; letter-spacing: -0.01em; }
+h1 { font: 500 28px/1.1 var(--serif); margin: 0 0 6px; letter-spacing: -0.015em; }
+h2 { font: 600 26px/1.15 var(--serif); margin: 40px 0 14px; letter-spacing: -0.01em; }
 section:first-of-type h2 { margin-top: 0; }
 
 /* Cards. */
@@ -98,7 +99,7 @@ section:first-of-type h2 { margin-top: 0; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
 /* Coloured text is the token mixed with 26% black, so every hue reads at
    WCAG AA (4.5:1) on a card; icons, dots and bars keep the full colour. */
-.label { display: inline-flex; align-items: center; gap: 6px; color: color-mix(in srgb, var(--c) 74%, black); font-weight: 600; font-size: 15px; }
+.label { display: inline-flex; align-items: center; gap: 6px; color: color-mix(in srgb, var(--c) 74%, black); font-weight: 600; font-size: 16px; }
 .label svg { width: 17px; height: 17px; fill: none; stroke: var(--c); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .when { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
@@ -164,7 +165,7 @@ details.changes > summary { font-weight: 600; }
 .bw { text-align: center; font-size: 12px; padding: 6px 4px; border-radius: 10px; background: var(--track); color: var(--muted); }
 .bw b { display: block; color: var(--text); font-size: 13px; }
 .bw.complete { background: color-mix(in srgb, var(--ok) 14%, transparent); }
-.bw.stalled { background: color-mix(in srgb, var(--bad) 14%, transparent); }
+.bw.stalled { background: color-mix(in srgb, var(--bad) 10%, transparent); color: color-mix(in srgb, var(--bad) 70%, black); } /* text darkened so it stays at AA on the tint */
 
 /* Data status panel. */
 .status-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 6px 16px; }
@@ -194,7 +195,7 @@ details.more > summary { padding: 10px 0 4px; color: var(--muted); font-size: 13
 .lift-day.on { border-color: var(--gym); box-shadow: 0 0 0 1px var(--gym) inset; }
 .lift-table td { font-size: 12.5px; }
 .lift-table td:first-child { font-weight: 600; }
-.up { color: color-mix(in srgb, var(--ok) 74%, black); font-weight: 600; } .down { color: color-mix(in srgb, var(--bad) 74%, black); }
+.up { color: color-mix(in srgb, var(--ok) 74%, black); font-weight: 600; } .down { color: color-mix(in srgb, var(--attention) 62%, black); } /* lower isn't a warning; the sign carries the direction */
 .lift-session { border-top: 1px solid var(--line); padding: 4px 0 10px; }
 .lift-session:first-of-type { border-top: none; }
 .lift-session > summary { list-style: none; display: flex; gap: 14px; align-items: flex-start; cursor: pointer; padding: 10px 0 6px; }
@@ -223,7 +224,7 @@ table.weeks th { color: var(--muted); font-weight: 600; font-size: 12px; }
 /* Gym plan day pills. */
 .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .pill { border: none; cursor: pointer; padding: 6px 12px; border-radius: 999px; font: 600 13px var(--sans); background: var(--track); color: var(--text); text-transform: capitalize; }
-.pill.on { background: var(--gym); color: #fff; }
+.pill.on { background: color-mix(in srgb, var(--gym) 80%, black); color: var(--card); }
 
 /* Lists (plan, activity, gym). */
 .row { display: flex; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); align-items: flex-start; }
@@ -254,7 +255,7 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 .chart-range { display: flex; justify-content: center; margin-top: 10px; }
 .segmented { display: inline-flex; background: var(--track); border-radius: 999px; padding: 2px; }
 .segmented button { border: none; background: transparent; color: var(--muted); font: 600 12px var(--sans); padding: 4px 10px; border-radius: 999px; cursor: pointer; }
-.segmented button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(28, 25, 23, 0.12); }
+.segmented button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(23, 45, 64, 0.14); }
 .chart-empty { height: 100%; display: grid; place-items: center; color: var(--muted); font-size: 14px; background: var(--track); border-radius: 14px; }
 
 /* Coach's note, rendered from the markdown Claude writes. Collapsed to a
@@ -289,8 +290,17 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 .alert-cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font-size: 12px; background: var(--card); padding: 8px 10px; border-radius: 10px; }
 .btn {
   display: inline-block; border: none; border-radius: 999px; padding: 7px 14px; cursor: pointer; font: 600 13px var(--sans);
-  background: var(--text); color: var(--card); text-decoration: none; margin-top: 10px;
+  background: var(--text); color: var(--card); text-decoration: none; margin-top: 10px; min-height: 32px;
 }
+/* Every control at least 24 px (WCAG 2.2 target size); 40 px on touch screens (A2 touch targets). */
+details > summary, .segmented button, .linkish, .tabs button { min-height: 24px; }
+/* Plain summaries get one shared ▸ marker; ones that draw their own chevron are left alone. */
+details:not(.lift-session):not(.intel-reading):not(.note-details) > summary:not(.card-head) { display: flex; align-items: center; flex-wrap: wrap; gap: 0 6px; list-style: none; }
+details:not(.lift-session):not(.intel-reading):not(.note-details) > summary:not(.card-head)::before { content: "▸"; font-size: 11px; transition: transform 0.15s; }
+details[open]:not(.lift-session):not(.intel-reading):not(.note-details) > summary:not(.card-head)::before { transform: rotate(90deg); }
+details > summary::-webkit-details-marker { display: none; }
+.segmented button { padding: 5px 10px; }
+@media (pointer: coarse) { .btn, .pill, .segmented button, .tabs button, .icon-btn, details > summary { min-height: 40px; } .icon-btn { min-width: 40px; } }
 .alert-cmd .btn { margin-top: 0; }
 
 .foot { margin: 40px 0 20px; font-size: 13px; color: var(--muted); text-align: center; }
@@ -305,9 +315,10 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
   main { padding-top: 22px; }
   .card { scroll-margin-top: 72px; } /* clear the sticky pill bar when a link jumps to a card */
   .cards-2 { grid-template-columns: 1fr; }
-  h1 { font-size: 36px; }
+  h1 { font-size: 26px; }
+  h2 { font-size: 24px; }
   .avatar { width: 64px; height: 64px; font-size: 24px; }
-  .big { font-size: 34px; }
+  .big { font-size: 30px; }
 }
 
 /* Ask chats and sign-in */
@@ -335,7 +346,7 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 @media (min-width: 1180px) { .cards-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 /* Phones: keep the four as a compact 2×2, with the gauge under the number. */
 @media (max-width: 560px) {
-  .cards-4 { gap: 10px; }
+  .cards-4 { gap: var(--gap); }
   .cards-4 .card { padding: 14px 14px 16px; }
   .cards-4 .metric { flex-direction: column; align-items: flex-start; gap: 8px; min-height: 0; }
   .cards-4 .when { display: none; }
@@ -464,3 +475,26 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 .memory-pick .pick { padding-top: 14px; }
 .memory-pick input[type="checkbox"] { width: 18px; height: 18px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Action centre groups: a long run of similar items folds to one line. */
+.action-group { border-top: 1px solid var(--line); padding: 4px 0; }
+.action-group > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 10px 0 8px; color: var(--text); margin: 0; }
+.group-title { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.group-hint { font-size: 13px; color: var(--muted); min-width: 0; }
+details.intel-reading { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+details.intel-reading > summary { display: flex; flex-direction: column; gap: 2px; color: var(--text); }
+details.intel-reading .reading-headline { font-size: 19px; }
+
+/* Loading and error states: an empty card says what's happening rather than sitting blank. */
+.loading .card:empty, .load-failed .card:empty { min-height: 84px; display: grid; place-items: center; }
+.loading .card:empty::after { content: "Loading…"; color: var(--muted); font-size: 14px; }
+.loading .card:empty { background: linear-gradient(90deg, var(--card) 0%, var(--track) 50%, var(--card) 100%) 0 0 / 200% 100%; animation: shimmer 1.4s linear infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .loading .card:empty { animation: none; } }
+.load-failed .card:empty::after { content: "Not available: the data didn't load."; color: var(--muted); font-size: 14px; }
+.alert-bad { background: color-mix(in srgb, var(--bad) 7%, var(--card)); border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
+.alert-bad .alert-title { color: color-mix(in srgb, var(--bad) 80%, black); }
+
+/* As in the v1.3 mockup: cards carry a hairline border, and today's intelligence a light accent tint. */
+.card { border: 1px solid var(--line); }
+.card.intel { background: color-mix(in srgb, var(--accent) 6%, var(--card)); }

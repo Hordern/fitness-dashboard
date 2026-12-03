@@ -130,7 +130,7 @@ const chip = (word) => (word ? `<span class="chip" style="--c: var(${statusColor
 const TONE = { good: "--ok", watch: "--warn", low: "--bad" };
 function metricCard({ title, icon, color, date, value, unit, viz, verdict, caption, trend }) {
   return `<div class="card">
-    <div class="card-head">${label(title, icon, color)}<span class="when">${date && date.slice(0, 10) !== todayIso() ? relDay(date) : ""}</span></div>
+    <div class="card-head">${label(title, icon, color)}<span class="when">${date && value != null && date.slice(0, 10) !== todayIso() ? relDay(date) : ""}</span></div>
     <div class="metric">
       <div><span class="big">${value ?? "—"}</span>${value != null && unit ? `<span class="unit">${unit}</span>` : ""}</div>
       ${viz || ""}
@@ -164,8 +164,11 @@ function renderIntel(reading, today, context) {
   const body = reading && `<div class="reading-headline">${esc(reading.headline)}</div><p class="reading-body">${esc(reading.body)}</p>`;
   // Only today's reading is advice. An older one is dated history, collapsed,
   // so it can't compete with today's facts (v1.4 R14-01).
+  // Today's reading: the headline stays visible, the analysis is one click away (v1.5).
   const readingHtml = !reading ? "" : current
-    ? `<div class="intel-reading">${body}<div class="caption">Claude's reading this morning, ${esc(new Date(reading.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}. An interpretation of the numbers above, not a measurement.</div></div>`
+    ? `<details class="intel-reading"><summary><span class="reading-headline">${esc(reading.headline)}</span>
+        <span class="caption">Claude's reading, ${esc(new Date(reading.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))} · read more</span></summary>
+        <p class="reading-body">${esc(reading.body)}</p><div class="caption">An interpretation of the numbers above, not a measurement.</div></details>`
     : `<details class="intel-history"><summary>Earlier reading · ${esc(fmtShort(reading.date))} <span class="caption">history, not today's advice</span></summary>${body}
         <div class="caption">Written ${esc(relDay(reading.date).toLowerCase())} from that day's data. Today's reading appears once today's readiness syncs.</div></details>`;
   $("intelCard").innerHTML = `<div class="card-head">${label("Today's intelligence", "spark", "--accent")}<span class="when">${today?.calculated_at ? `Calculated ${new Date(today.calculated_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}</span></div>
@@ -257,7 +260,10 @@ function renderHealth({ health, weights, insights }) {
     const h = [...health].reverse().find((x) => x[key] != null);
     return h ? `No reading yet today · last ${h[key]}${unit} on ${fmtShort(h.date)}` : waiting;
   };
-  const { readiness: rd, hrv, resting_hr: rhr, load } = insights ?? {};
+  // Only today's numbers get a verdict and a gauge. Before today's sync the cards
+  // show the last known value, dated, with its trend, and make no recovery claim
+  // (v1.5 A3: missing HRV/readiness means no current recovery claim).
+  const { readiness: rd, hrv, resting_hr: rhr, load } = insights?.date === todayIso() ? insights : {};
   const sleep = latest("sleep_s");
   const battery = latest("body_battery");
   const w = weights.at(-1);
@@ -289,8 +295,8 @@ function renderHealth({ health, weights, insights }) {
       title: "Resting HR", icon: "heart", color: "--heart", date: insights?.date,
       value: rhr?.value, unit: "bpm", viz: rhr && rangeBar({ value: rhr.value, band: rhr.band, mark: rhr.normal, color: "--heart" }),
       verdict: rhr?.verdict,
-      caption: rhr?.normal != null ? `Normal ${rhr.normal} bpm, from the last 30 days` : rhr ? "" : waiting,
-      trend: rhr && spark(health, "resting_hr", "--heart", (n) => `${n} bpm`),
+      caption: rhr?.normal != null ? `Normal ${rhr.normal} bpm, from the last 30 days` : rhr ? "" : lastKnown("resting_hr", " bpm"),
+      trend: spark(health, "resting_hr", "--heart", (n) => `${n} bpm`),
     }),
     metricCard({
       title: "Training Load", icon: "load", color: "--load", date: insights?.date,
@@ -358,7 +364,7 @@ function renderNote(note, planChanges = []) {
   const preview = first >= 0 ? lines.at(first).replace(/[#*]/g, "").trim().replace(/^(-|\d+\.)\s+/, "") : "";
   const rest = first >= 0 ? lines.filter((_, i) => i !== first).join("\n") : body;
   const later = planChanges.filter((c) => String(c.at).slice(0, 10) > note.date);
-  $("note").innerHTML = `<details>
+  $("note").innerHTML = `<details class="note-details">
     <summary>
       <div class="card-head">${label("Coach's note", "spark", "--coach")}<span class="when">${relDay(note.date)} <span class="chev">›</span></span></div>
       <div class="note-preview">${esc(preview)}</div>
@@ -680,7 +686,7 @@ function renderLiftSessions(lifting) {
     const v = t.vs_last;
     return `<div class="lift-stats">
       <div><span class="stat-label">Working volume</span><b>${nf(t.working_volume_kg ?? t.volume_kg)} kg</b>${v ? `<span class="${v.volume_pct >= 0 ? "up" : "down"}">${signed(v.volume_pct)} vs ${fmtShort(v.date)}</span>${v.same_exercises_pct != null && Math.abs(v.same_exercises_pct - v.volume_pct) >= 5 ? `<span class="muted">${signed(v.same_exercises_pct)} on the same exercises</span>` : ""}` : ""}</div>
-      <div><span class="stat-label">Working sets</span><b>${t.working_sets}</b>${t.drop_sets ? `<span class="muted">+ ${t.drop_sets} drop set${t.drop_sets > 1 ? "s" : ""}${t.drop_volume_kg != null ? `, ${nf(t.drop_volume_kg)} kg` : ""}</span>` : ""}</div>
+      <div><span class="stat-label">Working sets</span><b>${t.working_sets}</b>${t.drop_sets ? `<span class="muted">+ ${t.drop_sets} drop set${t.drop_sets > 1 ? "s" : ""}${t.drop_volume_kg != null ? `, ${nf(t.drop_volume_kg)} kg` : ""}</span>` : ""}${t.drop_sets && t.drop_volume_kg != null ? `<span class="muted">total ${nf((t.working_volume_kg ?? t.volume_kg) + t.drop_volume_kg)} kg with drops</span>` : ""}</div>
       ${t.minutes ? `<div><span class="stat-label">Duration</span><b>${t.minutes} min</b></div>` : ""}
     </div>`;
   };
@@ -712,13 +718,15 @@ function renderLiftSessions(lifting) {
         ${s.exercises.map((e) => `<tr><td><button class="linkish" data-exercise="${esc(e.exercise)}">${esc(e.exercise)}</button></td>
           <td>${esc(e.done)}${e.drops ? `<div class="muted">drop ${esc(e.drops)}</div>` : ""}</td>
           <td>${progressText(e.progress && { ...e.progress, text: e.progress.text.replace(/ vs \d+ \w+$/, "") })}</td>
-          <td class="${s.superseded_by ? "superseded" : ""}">${e.status === "progress_ready" ? liftChip(e.status) + " " : ""}${esc(e.next.text)}${e.next.clarify && !s.superseded_by ? `<div class="clarify">${esc(e.next.clarify)}</div>` : ""}</td></tr>`).join("")}
+          <td class="${s.superseded_by ? "superseded" : ""}">${e.status === "progress_ready" ? liftChip(e.status) + " " : ""}${esc(e.next.text)}${e.next.suspended ? "" : ` ${exerciseNote({ derived: e.provisional, suggested_hold: e.suggested_hold })}`}${e.next.clarify && !s.superseded_by ? `<div class="clarify">${esc(e.next.clarify)}</div>` : ""}</td></tr>`).join("")}
       </table></div>
       ${s.missing?.length ? `<div class="caption">Not done: ${esc(s.missing.map((m) => m.exercise).join(", "))}${s === lifting.sessions[0] && !s.parts && s.date >= isoDaysAgo(1) ? ". If you do these as a part 2 today or tomorrow, it joins this workout." : ""}</div>` : ""}
       ${s.extra?.length ? `<div class="caption">Also done: ${esc(s.extra.join(", "))}</div>` : ""}
     </details>`;
   const rest = lifting.sessions.slice(4);
+  const anyProvisional = lifting.sessions.some((s) => s.exercises.some((e) => e.provisional));
   $("gymList").innerHTML = `<div class="card-head">${label("Sessions", "dumbbell", "--gym")}<span class="when">JEFIT · last 14 days · <a href="/api/lifting.xlsx">spreadsheet</a></span></div>`
+    + `<div class="caption gym-key">"Next time" targets come from your approved plan${anyProvisional ? '; those marked <span class="chip" style="--c: var(--warn)">provisional</span> were inferred from past sessions and wait for you to confirm them in the <a href="#actionCentre">action centre</a>' : ""}. Drop sets are listed under each exercise and kept out of working sets and working volume.</div>`
     + lifting.sessions.slice(0, 4).map(card).join("")
     + (rest.length ? `<details class="more"><summary>Show ${rest.length} more</summary>${rest.map(card).join("")}</details>` : "");
 }
@@ -764,7 +772,7 @@ function tile(title, value, { of, unit = "", delta, better, dp = 0 } = {}) {
   let change = "";
   if (delta != null && Math.abs(delta) >= 10 ** -dp / 2) {
     const good = better === "up" ? delta > 0 : better === "down" ? delta < 0 : null;
-    const color = good == null ? "--muted" : good ? "--ok" : "--bad";
+    const color = good == null ? "--muted" : good ? "--ok" : "--attention"; // a worse number is worth a look, not a warning
     change = `<span class="delta" style="--c: var(${color})">${delta > 0 ? "▲" : "▼"} ${Math.abs(delta).toFixed(dp)}</span>`;
   }
   return `<div class="tile">
@@ -923,7 +931,7 @@ function noData(id, datasets, message) {
 // under it. `draw(since)` builds the chart for dates after `since` and returns it.
 function rangeChart(id, config, draw) {
   const card = $(id).closest(".card");
-  card.insertAdjacentHTML("beforeend", `<div class="chart-range"><div class="segmented">${config.chart_ranges
+  $(id).closest(".chart").insertAdjacentHTML("afterend", `<div class="chart-range"><div class="segmented">${config.chart_ranges
     .map((r) => `<button data-days="${r.days}"${r.days === config.default_range_days ? ' class="on"' : ""}>${esc(r.label)}</button>`).join("")}</div></div>`);
   const buttons = [...card.querySelectorAll(".chart-range button")];
   let chart;
@@ -939,6 +947,7 @@ function describeChart(canvas, chart, card) {
   const title = card?.querySelector(".card-head .label")?.textContent.trim() || "Chart";
   const labels = chart.data.labels ?? [];
   const series = chart.data.datasets.map((d) => {
+    if (d.describe) return d.describe;
     const v = d.data.filter((x) => x != null && Number.isFinite(Number(x))).map(Number);
     if (!v.length) return `${d.label}: no data`;
     const r = (x) => Math.round(x * 10) / 10;
@@ -959,29 +968,84 @@ const after = (rows, since, key = "date") => rows.filter((r) => localDate(r[key]
 const hours = (s) => (s == null ? null : +(s / 3600).toFixed(2));
 const kg = (n) => `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(1)} kg`;
 
+// Every local day after `since` up to today, so a missing day shows as a gap.
+function calendar(since) {
+  const out = [], d = asDate(since), today = todayIso();
+  for (d.setDate(d.getDate() + 1); d.toLocaleDateString("en-CA") <= today; d.setDate(d.getDate() + 1)) out.push(d.toLocaleDateString("en-CA"));
+  return out;
+}
+// One value per calendar day: the mean of that day's readings, or null.
+function perDay(days, rows, key, dateKey = "date") {
+  const by = new Map();
+  for (const r of rows) if (r[key] != null) { const d = localDate(r[dateKey]); by.set(d, [...(by.get(d) ?? []), Number(r[key])]); }
+  return days.map((d) => (by.has(d) ? by.get(d).reduce((a, v) => a + v, 0) / by.get(d).length : null));
+}
+// Usual range: mean ± 1 SD of the days 8–90 before today, needing 14 days
+// (the same baseline window as the recovery evidence).
+function usualRange(rows, key) {
+  const from = isoDaysAgo(90), to = isoDaysAgo(7);
+  const v = rows.filter((r) => r[key] != null && localDate(r.date) > from && localDate(r.date) <= to).map((r) => Number(r[key]));
+  if (v.length < 14) return null;
+  const mean = v.reduce((a, x) => a + x, 0) / v.length, sd = Math.sqrt(v.reduce((a, x) => a + (x - mean) ** 2, 0) / v.length);
+  const r1 = (x) => Math.round(x * 10) / 10;
+  return { lo: r1(mean - sd), hi: r1(mean + sd), mean: r1(mean), n: v.length };
+}
+// The usual range as a shaded band (a flat line at the top, filled down to the bottom).
+const band = (days, u, color, unit) => (u ? [{ label: "Usual range", band: true, describe: `usual range ${u.lo}–${u.hi}${unit ? ` ${unit}` : ""}`,
+  data: days.map(() => u.hi), borderWidth: 0, pointRadius: 0, pointHoverRadius: 0, tension: 0, backgroundColor: css(color) + "26",
+  fill: { target: { value: u.lo }, above: css(color) + "26" } }] : []);
+const BAND_OPTIONS = { plugins: { tooltip: { filter: (i) => !i.dataset.band } } };
+const unitTitle = (text) => ({ display: true, text });
+function usualNote(id, u, unit) {
+  const el = $(id); if (!el) return;
+  el.textContent = u ? `Shaded: your usual range, ${u.lo}–${u.hi}${unit ? ` ${unit}` : ""} (mean ± 1 SD of ${u.n} days, 8–90 days ago). Gaps are days with no reading.`
+    : "Not enough earlier days for a usual range yet (needs 14). Gaps are days with no reading.";
+}
+
 function renderCharts({ weeks, days, health, weights, runs, config }) {
   chartDefaults();
   const garmin = "Waiting for the first Garmin sync";
+  // Health charts on a daily calendar (v1.5 A2: genuine time series): a day
+  // with no reading is a gap, not skipped, with the usual range shaded.
   const healthChart = (id, sets, scales) => {
-    if (noData(id, sets(health), garmin)) return;
-    rangeChart(id, config, (since) => { const h = after(health, since); return lineChart(id, h.map((x) => fmtShort(x.date)), sets(h), scales); });
+    if (noData(id, sets(health.map((x) => x.date)), garmin)) return;
+    rangeChart(id, config, (since, span) => {
+      const days = calendar(since);
+      return lineChart(id, days.map(fmtShort), sets(days, span), scales, BAND_OPTIONS);
+    });
   };
-  healthChart("hrvChart", (h) => [
-    { label: "Resting HR", data: h.map((x) => x.resting_hr), borderColor: css("--heart") },
-    { label: "HRV (ms)", data: h.map((x) => x.hrv_last_night), borderColor: css("--hrv"), yAxisID: "y1" },
-  ], axes({ y1: {} }));
-  healthChart("readinessChart", (h) => [
-    { label: "Readiness", data: h.map((x) => x.readiness_score), borderColor: css("--ready") },
-    { label: "Acute load", data: h.map((x) => x.acute_load), borderColor: css("--load"), borderDash: [4, 4], yAxisID: "y1" },
-  ], axes({ y: { min: 0, max: 100 }, y1: {} }));
+  const daily = (days, key, span) => ({ data: perDay(days, health, key), spanGaps: false, pointRadius: span <= 31 ? 2 : 0 });
+  const rhrUsual = usualRange(health, "resting_hr"), hrvUsual = usualRange(health, "hrv_last_night"), readyUsual = usualRange(health, "readiness_score");
+  healthChart("rhrChart", (days, span) => [
+    { label: "Resting HR (bpm)", ...daily(days, "resting_hr", span), borderColor: css("--heart") },
+    ...band(days, rhrUsual, "--heart", "bpm"),
+  ], axes({ y: { title: unitTitle("bpm") } }));
+  healthChart("hrvChart", (days, span) => [
+    { label: "HRV (ms)", ...daily(days, "hrv_last_night", span), borderColor: css("--hrv") },
+    ...band(days, hrvUsual, "--hrv", "ms"),
+  ], axes({ y: { title: unitTitle("ms") } }));
+  healthChart("readinessChart", (days, span) => [
+    { label: "Readiness", ...daily(days, "readiness_score", span), borderColor: css("--ready") },
+    ...band(days, readyUsual, "--ready", ""),
+    { label: "Acute load", ...daily(days, "acute_load", span), borderColor: css("--load"), borderDash: [4, 4], yAxisID: "y1" },
+  ], axes({ y: { min: 0, max: 100, title: unitTitle("score") }, y1: { title: unitTitle("Garmin load") } }));
+  usualNote("rhrNote", rhrUsual, "bpm"); usualNote("hrvNote", hrvUsual, "ms"); usualNote("readinessNote", readyUsual, "");
 
+  // Weight: one mean per day (same-day readings averaged, as in the body
+  // evidence) as dots, and the 7-day average as the line.
   if (!noData("weightChart", [{ data: weights.map((w) => w.weight_kg) }], "Waiting for the first Withings weigh-in")) {
-    rangeChart("weightChart", config, (since, days) => {
-      const shown = after(weights, since, "measured_at");
-      $("weightWhen").textContent = shown.length > 1 ? kg(shown.at(-1).weight_kg - shown[0].weight_kg) : "";
-      return lineChart("weightChart", shown.map((w) => fmtShort(w.measured_at)),
-        [{ label: "Weight (kg)", data: shown.map((w) => w.weight_kg), borderColor: css("--weight"), borderWidth: 1.8, pointRadius: days <= 7 ? 3 : 0 }],
-        axes(), { plugins: { legend: { display: false } } });
+    rangeChart("weightChart", config, (since, span) => {
+      const days = calendar(since);
+      const all = calendar(isoDaysAgo(span + 7));
+      const means = perDay(all, weights, "weight_kg", "measured_at");
+      const avg7 = all.map((_, i) => { const w = means.slice(Math.max(0, i - 6), i + 1).filter((v) => v != null); return w.length >= 3 ? Math.round((w.reduce((a, v) => a + v, 0) / w.length) * 10) / 10 : null; }).slice(-days.length);
+      const shown = means.slice(-days.length);
+      const firstLast = avg7.filter((v) => v != null);
+      $("weightWhen").textContent = firstLast.length > 1 ? `${kg(firstLast.at(-1) - firstLast[0])} (7-day average)` : "";
+      return lineChart("weightChart", days.map(fmtShort), [
+        { label: "Daily mean (kg)", data: shown.map((v) => (v == null ? null : Math.round(v * 10) / 10)), showLine: false, pointRadius: span <= 31 ? 2.5 : 1.5, pointBackgroundColor: css("--weight"), borderColor: css("--weight") },
+        { label: "7-day average (kg)", data: avg7, borderColor: css("--weight"), borderWidth: 2, spanGaps: false },
+      ], axes({ y: { title: unitTitle("kg") } }));
     });
   }
 
@@ -1031,7 +1095,10 @@ function renderCharts({ weeks, days, health, weights, runs, config }) {
 // scheduled sync, when the plan was last edited, and a Sync now button.
 const SOURCE_LABELS = { garmin: "Garmin", withings: "Withings", jefit: "JEFIT", rules: "Rules engine", review: "Block review", coach: "Coach note", reading: "Morning reading", lifting: "Lifting check", "lift-review": "Gym review" };
 const STALE_HOURS = { garmin: 8, withings: 26, jefit: 26 };
+let dataStatus = null; // the last /api/status, also shown as Ask's dated sources
 function renderStatus(status) {
+  dataStatus = status;
+  renderAskSources();
   const latest = status.sources.reduce((a, s) => (!a || s.last_ok > a ? s.last_ok : a), null);
   $("lastSync").textContent = latest ? `Updated ${relTime(latest)}` : "Not synced yet";
 
@@ -1302,14 +1369,17 @@ function renderActions(c, memoryEntries = []) {
   const planning = c.decisions.filter((a) => a.type === "planning" || a.type === "investigation");
   const outcomes = c.decisions.filter((a) => a.type === "outcome_review");
   const needs = $("needsYou");
-  const group = (n, one, many) => (n ? `<li>${n} ${n === 1 ? one : many}</li>` : "");
+  const count = (n, one, many) => (n ? `<li>${n} ${n === 1 ? one : many}</li>` : "");
   needs.innerHTML = `<div class="card-head">${label("Action centre", "spark", "--accent")}<a class="when" href="#actionCentre">${waiting.length ? `${waiting.length} waiting · ` : ""}Open ›</a></div>
     ${!waiting.length ? '<div class="empty">Nothing needs you right now.</div>' : ""}
     <ul class="needs-list">${planning.map((a) => `<li><b>${esc(a.title)}</b></li>`).join("")}
-      ${group(c.clarifications.length, "question about a plan load", "questions about plan loads")}
-      ${group(outcomes.length, "result of a change to look at", "results of changes to look at")}
-      ${group(memory.length, "memory entry to confirm", "memory entries to confirm")}</ul>`;
+      ${count(c.clarifications.length, "question about a plan load", "questions about plan loads")}
+      ${count(outcomes.length, "result of a change to look at", "results of changes to look at")}
+      ${count(memory.length, "memory entry to confirm", "memory entries to confirm")}</ul>`;
   const section = (title, list, opts) => list.length ? `<h4 class="memory-kind">${title}</h4>${list.map((a) => actionItem(a, opts)).join("")}` : "";
+  // A group of similar items collapsed to one line: what it is, how many, and a hint.
+  const group = (title, list, hint, body = list.map((a) => actionItem(a)).join("")) => list.length ? `<details class="action-group">
+      <summary><span class="group-title">${title} (${list.length})</span><span class="group-hint">${hint}</span></summary>${body}</details>` : "";
   // Memory: tick the ones to confirm (selective), or edit one before confirming it.
   const entryFor = (a) => memoryEntries.find((m) => m.id === a.memory_id);
   const memoryItem = (a) => { const m = entryFor(a); return `<div class="memory-pick">
@@ -1321,7 +1391,7 @@ function renderActions(c, memoryEntries = []) {
           <label>Review on <input name="review_on" type="date" value="${esc(m.review_on ?? "")}"></label>
           <button class="btn small" type="submit">Save and confirm</button>
         </form></details>` : ""}</div></div>`; };
-  const memorySection = memory.length ? `<details class="memory-batch"><summary><h4 class="memory-kind">Memory to confirm (${memory.length})</h4></summary>
+  const memorySection = memory.length ? `<details class="action-group memory-batch"><summary><span class="group-title">Memory to confirm (${memory.length})</span><span class="group-hint">tick the ones that are right, or edit one first</span></summary>
       <div class="action-buttons"><button class="btn small" id="confirmSelectedMemory" disabled>Confirm selected</button>
         <button class="btn small ghost" id="selectAllMemory">Select all ${memory.length}</button></div>
       ${memory.map(memoryItem).join("")}</details>` : "";
@@ -1329,10 +1399,10 @@ function renderActions(c, memoryEntries = []) {
   $("actionCentre").innerHTML = `
     <div class="card-head">${label("Action centre", "spark", "--accent")}<span class="when">${waiting.length ? `${waiting.length} waiting` : "nothing waiting"}</span></div>
     ${section("Planning", planning)}
-    ${section("Questions about plan loads", c.clarifications)}
     ${section("Results of changes", outcomes)}
+    ${group("Questions about plan loads", c.clarifications, c.clarifications.map((a) => esc(a.evidence?.exercise ?? a.title.split(":")[0])).join(", "))}
     ${memorySection}
-    ${section("Watching", c.monitoring)}
+    ${group("Watching", c.monitoring, "raised loads being checked over the next workouts")}
     ${!waiting.length && !c.monitoring.length ? '<div class="empty">Nothing needs you right now.</div>' : ""}
     ${recent ? `<details class="changes"><summary>Recently decided (${c.recent.length})</summary>${recent}</details>` : ""}`;
   const checks = () => [...document.querySelectorAll(".memory-check")];
@@ -1367,19 +1437,23 @@ function renderActions(c, memoryEntries = []) {
 // success measure Daniel sets. Nothing is assumed: no target means none shown.
 
 function renderGoals(memory = [], { values = {}, measures = {}, areas = {}, numeric = [] } = {}) {
+  // The homepage shows each goal's progress; Coach › Goals holds the same goals
+  // with the revise and close forms (v1.5: compact summary, detail one click away).
   const goals = memory.filter((m) => m.kind === "goal" && m.confirmed_at);
-  const card = $("goalsCard");
+  const card = $("goalsCard"), editor = $("coachGoalsBody");
+  $("coachGoalsWhen").innerHTML = `${goals.length ? `${goals.length} active` : "none yet"} <span class="chev">›</span>`;
   // No confirmed goal: a prompt, not an empty card or an invented target.
   if (!goals.length) {
     const suggested = memory.filter((m) => m.kind === "goal" && !m.confirmed_at).length;
-    card.innerHTML = `<div class="card-head">${label("Goals", "spark", "--accent")}</div>
-      <div class="caption">No measurable goals yet.${suggested ? ` ${suggested} suggested goal${suggested === 1 ? " is" : "s are"} waiting in the <a href="#actionCentre">action centre</a>: confirm, then set a target and a review date here.` : ' Add one in <a href="#memoryCard">Shared memory</a>.'}</div>`;
+    const prompt = `No measurable goals yet.${suggested ? ` ${suggested} suggested goal${suggested === 1 ? " is" : "s are"} waiting in the <a href="#actionCentre">action centre</a>: confirm, then set a target and a review date in <a href="#coachGoals">Coach › Goals</a>.` : ' Add one in <a href="#memoryCard">Shared memory</a>.'}`;
+    card.innerHTML = `<div class="card-head">${label("Goals", "spark", "--accent")}</div><div class="caption">${prompt}</div>`;
+    editor.innerHTML = `<div class="empty">${prompt}</div>`;
     return;
   }
   // Body composition, strength, running and recovery goals kept apart.
   const byArea = new Map();
   for (const g of goals) { const a = areas[g.measure] ?? "Other"; byArea.set(a, [...(byArea.get(a) ?? []), g]); }
-  const goalHtml = (g) => {
+  const goalHtml = (g, editable) => {
     const now = values[g.id], isNum = numeric.includes(g.measure), pct = now?.progress_pct;
     return `<div class="goal">
       <div>${esc(g.text)}</div>
@@ -1387,7 +1461,7 @@ function renderGoals(memory = [], { values = {}, measures = {}, areas = {}, nume
       ${pct != null ? `<div class="bar" role="img" aria-label="${pct}% of the way from baseline ${esc(g.baseline)} to target ${esc(g.target)}"><span style="width: ${Math.max(0, Math.min(100, pct))}%"></span></div>
         <div class="caption">${pct}% of the way from ${esc(g.baseline)} to ${esc(g.target)}${pct < 0 ? " (moved away from the target)" : ""}</div>` : ""}
       <div class="caption">${[g.target && `Target: ${esc(g.target)}`, g.baseline && `Baseline: ${esc(g.baseline)}`, g.success_criteria && `Success: ${esc(g.success_criteria)}`, g.review_on && `Review ${fmtShort(g.review_on)}${g.review_on <= todayIso() ? " (due)" : ""}`].filter(Boolean).join(" · ") || "No measurable target set"}</div>
-      <details class="pause-form"><summary class="muted">${g.target ? "Revise" : "Set a target"}…</summary>
+      ${editable ? `<details class="pause-form"><summary class="muted">${g.target ? "Revise" : "Set a target"}…</summary>
         <form data-goal="${g.id}">
           <label>Measured by <select name="measure"><option value="">(none)</option>${Object.entries(measures).map(([k, l]) => `<option value="${k}"${g.measure === k ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
           <label>Target <input name="target" maxlength="200" value="${esc(g.target ?? "")}" ${isNum ? 'inputmode="decimal" placeholder="a number in the measure\'s unit"' : 'placeholder="e.g. 3 runs a week for 8 weeks"'}></label>
@@ -1402,12 +1476,13 @@ function renderGoals(memory = [], { values = {}, measures = {}, areas = {}, nume
           <label>Outcome <select name="outcome"><option value="achieved">Achieved</option><option value="not_achieved">Not achieved</option><option value="dropped">Dropped</option></select></label>
           <label>Note <input name="note" maxlength="200" placeholder="optional"></label>
           <button class="btn" type="submit">Close goal</button>
-        </form></details>
+        </form></details>` : ""}
     </div>`;
   };
-  card.innerHTML = `<div class="card-head">${label("Goals", "spark", "--accent")}<span class="when">${goals.length}</span></div>
-    ${[...byArea].map(([area, list]) => `<h4 class="memory-kind">${esc(area)}</h4>${list.map(goalHtml).join("")}`).join("")}`;
-  card.onsubmit = async (e) => {
+  const grouped = (editable) => [...byArea].map(([area, list]) => `<h4 class="memory-kind">${esc(area)}</h4>${list.map((g) => goalHtml(g, editable)).join("")}`).join("");
+  card.innerHTML = `<div class="card-head">${label("Goals", "spark", "--accent")}<a class="when" href="#coachGoals">${goals.length} · Manage ›</a></div>${grouped(false)}`;
+  editor.innerHTML = grouped(true);
+  editor.onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target, data = Object.fromEntries(new FormData(f));
     try {
@@ -1685,8 +1760,21 @@ const ASK_INTRO = {
 };
 const ask = { topic: storage.get("askTopic") ?? "running", id: null, images: [] };
 
+// Which data each coach reads, with the date each source last synced (v1.5 A2:
+// dated sources and context), and when this chat's data snapshot was taken.
+const ASK_SOURCES = { running: ["garmin"], lifting: ["jefit", "garmin"], health: ["garmin", "withings"] };
+function renderAskSources() {
+  const el = $("askSources"); if (!el) return;
+  const when = (iso) => new Date(iso).toLocaleString("en-AU", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  const srcs = (ASK_SOURCES[ask.topic] ?? []).map((k) => { const s = dataStatus?.sources.find((x) => x.source === k);
+    return `${SOURCE_LABELS[k] ?? k} ${s?.last_ok ? `to ${when(s.last_ok)}` : "not synced yet"}`; });
+  el.innerHTML = `Data: ${esc(srcs.join(" · "))}.${ask.started ? ` This chat started ${esc(when(ask.started))} with a snapshot from then; the coach looks up anything newer.` : ""} Shared memory and the current plans are included.`;
+}
+
 function renderAsk(chat) {
   ask.id = chat?.id ?? null;
+  ask.started = chat?.started_at ?? null;
+  renderAskSources();
   $("askLog").innerHTML = chat?.turns?.length
     ? chat.turns.map((t) => `<div class="bubble ${t.role}">${t.role === "assistant" ? markdown(t.text) : esc(t.text)}${t.images ? `<div class="img-note">${t.images} screenshot${t.images > 1 ? "s" : ""}</div>` : ""}</div>`).join("")
     : '<div class="empty">Ask anything, e.g. "How was Tuesday\'s run?" or attach screenshots.</div>';
@@ -1807,10 +1895,19 @@ async function main() {
   renderGym(data.gym);
   renderLiftSessions(data.lifting); // replaces the plain list when the lifting plan exists
   renderCharts(data);
+  document.body.classList.remove("loading");
   openTarget(); // a page opened at #someCard lands on it once it exists
 }
 
-main().catch((err) => ($("lastSync").textContent = `Couldn't load: ${err.message}`));
+// Loading and error states (v1.5 Gate A): cards say "Loading…" until the data
+// arrives; if it can't load, every card says so and one notice offers a retry.
+main().catch((err) => {
+  document.body.classList.replace("loading", "load-failed");
+  $("lastSync").textContent = "Couldn't load the latest data";
+  $("alerts").innerHTML = `<div class="alert alert-bad" role="alert"><div class="alert-title">The dashboard data didn't load</div>
+    <div class="caption">${esc(err.message)}. Nothing has changed in your data or plans.</div>
+    <button class="btn" onclick="location.reload()">Try again</button></div>`;
+});
 
 // A link to a collapsed card (e.g. #discoveryCard) opens it, so every link
 // lands on the detail it names (v1.4 R14-05).
