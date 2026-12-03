@@ -187,7 +187,7 @@ function renderDiscoverySummary(findings = []) {
   const grouped = new Set(volume.flatMap((g) => [g.v.key, ...g.related.map((r) => r.key)]));
   const rest = open.filter((f) => !grouped.has(f.key));
   const kinds = Object.entries(Object.groupBy(rest, (f) => ({ plan_divergence: "skipped", plateau: "plateau" })[f.kind] ?? "other")).map(([k, l]) => `${l.length} ${k}`).join(", ");
-  $("discoverySummary").innerHTML = `<div class="card-head">${label("Discovery", "spark", "--info")}<a class="when" href="#coach">Open in Coach ›</a></div>
+  $("discoverySummary").innerHTML = `<div class="card-head">${label("Discovery", "spark", "--info")}<a class="when" href="#discoveryCard">All findings ›</a></div>
     ${volume.length ? volume.slice(0, 3).map((g) => `<div class="finding-row">
         <div class="finding-top"><span>${esc(g.v.evidence?.muscle ?? g.v.title)}</span><b>${g.pct ?? "?"}% of planned sets</b></div>
         <div class="bar" role="img" aria-label="${g.pct}% of planned weekly sets, last 4 weeks"><span style="width: ${Math.min(100, g.pct ?? 0)}%"></span></div>
@@ -243,7 +243,7 @@ function renderTrainingSummary(lifting, context) {
       <div><span class="muted">Next</span><b>${next ? esc(next.session) : "Next week"}</b>${next ? `<span class="caption">${esc(relDay(next.date))}</span>` : ""}</div>
     </div>
     ${holds.length ? `<div class="caption hold-note">Suspended on purpose: ${holds.map((h) => esc(h.exercise)).join(", ")}</div>` : ""}
-    ${suggested.length ? `<div class="caption hold-note">Hold suggested, not confirmed: ${suggested.map((h) => esc(h.exercise)).join(", ")} (still in the plan until you review it in <a href="#coach">Coach</a>)</div>` : ""}
+    ${suggested.length ? `<div class="caption hold-note">Hold suggested, not confirmed: ${suggested.map((h) => esc(h.exercise)).join(", ")} (still in the plan until you review it in the <a href="#actionCentre">action centre</a>)</div>` : ""}
     ${provisional ? `<div class="caption">${provisional} prescription${provisional === 1 ? " is" : "s are"} provisional (derived, not confirmed by you).</div>` : ""}
     ${contextDetail("Training detail", context?.training)}`;
 }
@@ -251,6 +251,12 @@ function renderTrainingSummary(lifting, context) {
 function renderHealth({ health, weights, insights }) {
   const latest = (key) => [...health].reverse().find((h) => h[key] != null);
   const waiting = health.length ? "No reading yet today" : "Waiting for the first Garmin sync";
+  // A missing value today doesn't erase history: the last known value, dated,
+  // and the 14-day trend stay visible (v1.4 R14-05).
+  const lastKnown = (key, unit = "") => {
+    const h = [...health].reverse().find((x) => x[key] != null);
+    return h ? `No reading yet today · last ${h[key]}${unit} on ${fmtShort(h.date)}` : waiting;
+  };
   const { readiness: rd, hrv, resting_hr: rhr, load } = insights ?? {};
   const sleep = latest("sleep_s");
   const battery = latest("body_battery");
@@ -269,15 +275,15 @@ function renderHealth({ health, weights, insights }) {
       title: "Readiness", icon: "gauge", color: "--ready", date: insights?.date,
       value: rd?.score, viz: rd && ring(rd.score, 100, "--ready", rd.level?.toLowerCase() ?? ""),
       verdict: rd?.verdict,
-      caption: rd ? factors.map((f) => `${esc(f.label)} ${f.pct}`).join(" · ") : waiting,
-      trend: rd && spark(health, "readiness_score", "--ready"),
+      caption: rd ? factors.map((f) => `${esc(f.label)} ${f.pct}`).join(" · ") : lastKnown("readiness_score"),
+      trend: spark(health, "readiness_score", "--ready"),
     }),
     metricCard({
       title: "HRV", icon: "wave", color: "--hrv", date: insights?.date,
       value: hrv?.value, unit: "ms", viz: hrv && rangeBar({ value: hrv.value, band: hrv.band, mark: hrv.weekly_avg, color: "--hrv" }),
       verdict: hrv?.verdict,
-      caption: hrv ? `Overnight${hrv.weekly_avg != null ? ` · 7-day average ${hrv.weekly_avg}` : ""}` : waiting,
-      trend: hrv && spark(health, "hrv_last_night", "--hrv", (n) => `${n} ms`),
+      caption: hrv ? `Overnight${hrv.weekly_avg != null ? ` · 7-day average ${hrv.weekly_avg}` : ""}` : lastKnown("hrv_last_night", " ms"),
+      trend: spark(health, "hrv_last_night", "--hrv", (n) => `${n} ms`),
     }),
     metricCard({
       title: "Resting HR", icon: "heart", color: "--heart", date: insights?.date,
@@ -290,8 +296,8 @@ function renderHealth({ health, weights, insights }) {
       title: "Training Load", icon: "load", color: "--load", date: insights?.date,
       value: load?.value, viz: load?.ratio != null && rangeBar({ value: load.ratio, band: load.band, mark: 1, color: "--load", fmt: (n) => `×${n}` }),
       verdict: load?.verdict,
-      caption: load?.chronic ? `7-day load vs ${load.chronic} average over 4 weeks` : load ? "7-day load" : waiting,
-      trend: load && spark(health, "acute_load", "--load"),
+      caption: load?.chronic ? `7-day load vs ${load.chronic} average over 4 weeks` : load ? "7-day load" : lastKnown("acute_load"),
+      trend: spark(health, "acute_load", "--load"),
     }),
   ].join("");
   $("trendCards").innerHTML = [
@@ -576,7 +582,7 @@ function renderNextGym(lifting) {
       const last = lastTimeFor(sessions, ps.name, e.name);
       return `<div class="next-ex${e.held ? " suspended" : ""}"><span>${esc(e.name)} ${exerciseNote(e)}</span><span class="muted">${esc(e.held ? e.held.text_shown : last ? last.next.text : prescription(e))}</span></div>`;
     }).join("")}
-    ${ps.parts.some((p) => p.exercises.some((e) => e.suggested_hold)) ? `<div class="caption hold-note">Hold suggested, not confirmed: ${ps.parts.flatMap((p) => p.exercises.filter((e) => e.suggested_hold)).map((e) => esc(e.suggested_hold.text.replace(/\.\s*$/, ""))).join("; ")}. <a href="#coach">Review in Coach</a>. Until then the plan applies as written.</div>` : ""}
+    ${ps.parts.some((p) => p.exercises.some((e) => e.suggested_hold)) ? `<div class="caption hold-note">Hold suggested, not confirmed: ${ps.parts.flatMap((p) => p.exercises.filter((e) => e.suggested_hold)).map((e) => esc(e.suggested_hold.text.replace(/\.\s*$/, ""))).join("; ")}. <a href="#actionCentre">Review it in the action centre</a>. Until then the plan applies as written.</div>` : ""}
     ${ps.parts.some((p) => p.exercises.some((e) => e.derived)) ? `<div class="caption">Provisional: derived from your latest sessions and not yet confirmed by you.</div>` : ""}
     ${todays ? `<div class="caption">Today: ${esc(todays.session)}, ${todays.state === "done" ? "done" : `${todays.exercises_done} of ${todays.exercises_total} exercises done`}</div>` : ""}`;
 }
@@ -800,6 +806,7 @@ function drawBlockChart(p) {
     },
     options: { scales: axes({ y: { beginAtZero: true } }) },
   });
+  describeChart($("blockChart"), blockChart, $("blockChart").closest(".card"));
 }
 
 function renderBlock(block, progress) {
@@ -920,9 +927,25 @@ function rangeChart(id, config, draw) {
     .map((r) => `<button data-days="${r.days}"${r.days === config.default_range_days ? ' class="on"' : ""}>${esc(r.label)}</button>`).join("")}</div></div>`);
   const buttons = [...card.querySelectorAll(".chart-range button")];
   let chart;
-  const show = (days) => { chart?.destroy(); chart = draw(isoDaysAgo(days), days); };
+  const show = (days) => { chart?.destroy(); chart = draw(isoDaysAgo(days), days); describeChart($(id), chart, card); };
   for (const b of buttons) b.onclick = () => { buttons.forEach((x) => x.classList.toggle("on", x === b)); show(Number(b.dataset.days)); };
   show(config.default_range_days);
+}
+
+// A text description of what a chart shows, for screen readers (v1.4 gate 3):
+// the period, and each series' range and latest value.
+function describeChart(canvas, chart, card) {
+  if (!canvas || !chart?.data) return;
+  const title = card?.querySelector(".card-head .label")?.textContent.trim() || "Chart";
+  const labels = chart.data.labels ?? [];
+  const series = chart.data.datasets.map((d) => {
+    const v = d.data.filter((x) => x != null && Number.isFinite(Number(x))).map(Number);
+    if (!v.length) return `${d.label}: no data`;
+    const r = (x) => Math.round(x * 10) / 10;
+    return `${d.label ?? "values"} from ${r(Math.min(...v))} to ${r(Math.max(...v))}, latest ${r(v.at(-1))}`;
+  });
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", `${title}, ${labels[0] ?? ""} to ${labels.at(-1) ?? ""}: ${series.join("; ")}.`);
 }
 
 const lineChart = (id, labels, datasets, scales, extra = {}) => new Chart($(id), {
@@ -1280,7 +1303,7 @@ function renderActions(c, memoryEntries = []) {
   const outcomes = c.decisions.filter((a) => a.type === "outcome_review");
   const needs = $("needsYou");
   const group = (n, one, many) => (n ? `<li>${n} ${n === 1 ? one : many}</li>` : "");
-  needs.innerHTML = `<div class="card-head">${label("Action centre", "spark", "--accent")}<a class="when" href="#coach">${waiting.length ? `${waiting.length} waiting · ` : ""}Open in Coach ›</a></div>
+  needs.innerHTML = `<div class="card-head">${label("Action centre", "spark", "--accent")}<a class="when" href="#actionCentre">${waiting.length ? `${waiting.length} waiting · ` : ""}Open ›</a></div>
     ${!waiting.length ? '<div class="empty">Nothing needs you right now.</div>' : ""}
     <ul class="needs-list">${planning.map((a) => `<li><b>${esc(a.title)}</b></li>`).join("")}
       ${group(c.clarifications.length, "question about a plan load", "questions about plan loads")}
@@ -1350,7 +1373,7 @@ function renderGoals(memory = [], { values = {}, measures = {}, areas = {}, nume
   if (!goals.length) {
     const suggested = memory.filter((m) => m.kind === "goal" && !m.confirmed_at).length;
     card.innerHTML = `<div class="card-head">${label("Goals", "spark", "--accent")}</div>
-      <div class="caption">No measurable goals yet.${suggested ? ` ${suggested} suggested goal${suggested === 1 ? " is" : "s are"} waiting in <a href="#coach">Coach › Action centre</a>: confirm, then set a target and a review date here.` : " Add one in Coach › Shared memory."}</div>`;
+      <div class="caption">No measurable goals yet.${suggested ? ` ${suggested} suggested goal${suggested === 1 ? " is" : "s are"} waiting in the <a href="#actionCentre">action centre</a>: confirm, then set a target and a review date here.` : ' Add one in <a href="#memoryCard">Shared memory</a>.'}</div>`;
     return;
   }
   // Body composition, strength, running and recovery goals kept apart.
@@ -1784,6 +1807,17 @@ async function main() {
   renderGym(data.gym);
   renderLiftSessions(data.lifting); // replaces the plain list when the lifting plan exists
   renderCharts(data);
+  openTarget(); // a page opened at #someCard lands on it once it exists
 }
 
 main().catch((err) => ($("lastSync").textContent = `Couldn't load: ${err.message}`));
+
+// A link to a collapsed card (e.g. #discoveryCard) opens it, so every link
+// lands on the detail it names (v1.4 R14-05).
+function openTarget() {
+  const el = location.hash && document.getElementById(location.hash.slice(1));
+  if (!el) return;
+  for (let d = el; d; d = d.parentElement) if (d.tagName === "DETAILS") d.open = true;
+  el.scrollIntoView({ block: "start" });
+}
+window.addEventListener("hashchange", openTarget);

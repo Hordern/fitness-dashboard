@@ -47,10 +47,10 @@ export function todaySummary({ insights, actions, memory = [], holds = [], syncs
   }
   if (holds.length) add(`${holds.length === 1 ? `${cap(holds[0].exercise)} is` : `${holds.length} exercises are`} suspended by a confirmed constraint.`, "#gym", "attention");
   const unconfirmedConstraints = memory.filter((m) => m.kind === "constraint" && !m.confirmed_at);
-  if (unconfirmedConstraints.length) add(`${unconfirmedConstraints.length} constraint${unconfirmedConstraints.length === 1 ? " is" : "s are"} suggested but not confirmed: review before changing the training plan.`, "#coach", "attention");
-  for (const c of constraintConflicts(memory, actions)) add(c.text, "#coach", "attention");
+  if (unconfirmedConstraints.length) add(`${unconfirmedConstraints.length} constraint${unconfirmedConstraints.length === 1 ? " is" : "s are"} suggested but not confirmed: review before changing the training plan.`, "#actionCentre", "attention");
+  for (const c of constraintConflicts(memory, actions)) add(c.text, "#actionCentre", "attention");
   const waiting = actions ? actions.clarifications.length + actions.decisions.length : 0;
-  if (waiting) add(`${waiting} decision${waiting === 1 ? "" : "s"} waiting in the action centre.`, "#coach");
+  if (waiting) add(`${waiting} decision${waiting === 1 ? "" : "s"} waiting in the action centre.`, "#actionCentre");
   for (const s of syncs) {
     const hours = s.last_ok ? (now - Date.parse(s.last_ok)) / 3_600_000 : Infinity;
     if (hours >= STALE_HOURS) add(`${cap(s.source)} hasn't synced since ${s.last_ok ? new Date(s.last_ok).toLocaleDateString("en-AU", { day: "numeric", month: "short", timeZone: TZ }) : "ever"}: numbers from it may be out of date.`, null, "attention");

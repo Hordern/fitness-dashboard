@@ -61,7 +61,7 @@ a { color: inherit; }
   display: flex; flex-direction: column; padding: 20px 12px;
   background: color-mix(in srgb, var(--card) 70%, transparent);
   backdrop-filter: blur(24px) saturate(1.2); -webkit-backdrop-filter: blur(24px) saturate(1.2);
-  border-radius: 24px; box-shadow: var(--shadow);
+  border-radius: var(--radius); box-shadow: var(--shadow);
 }
 .brand { font: 600 30px/1 var(--serif); padding: 0 10px 18px; letter-spacing: -0.01em; }
 .brand-dot { color: var(--accent); }
@@ -92,7 +92,7 @@ section:first-of-type h2 { margin-top: 0; }
 .cards-2 { grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
 .card {
   background: var(--card); border-radius: var(--radius); padding: 16px 18px 18px; box-shadow: var(--shadow);
-  margin-bottom: var(--gap); min-width: 0; transition: transform 0.2s, box-shadow 0.2s;
+  margin-bottom: var(--gap); min-width: 0; scroll-margin-top: 20px; transition: transform 0.2s, box-shadow 0.2s;
 }
 .cards .card { margin-bottom: 0; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
@@ -282,7 +282,7 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 /* Alerts. */
 .alert {
   background: color-mix(in srgb, var(--warn) 10%, var(--card)); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
-  border-radius: 18px; padding: 14px 18px; margin-bottom: 14px;
+  border-radius: var(--radius); padding: 14px 18px; margin-bottom: 14px;
 }
 .alert-title { font-weight: 700; margin-bottom: 2px; }
 .alert-cmd { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
@@ -298,11 +298,12 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 /* Phones and small tablets: the sidebar becomes a sticky pill bar. */
 @media (max-width: 900px) {
   .layout { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 12px 16px; }
-  .sidebar { position: sticky; top: 8px; z-index: 5; height: auto; padding: 6px; border-radius: 18px; min-width: 0; } /* min-width lets the pill bar scroll instead of widening the page */
+  .sidebar { position: sticky; top: 8px; z-index: 5; height: auto; padding: 6px; border-radius: var(--radius); min-width: 0; } /* min-width lets the pill bar scroll instead of widening the page */
   .brand { display: none; }
   .sidebar nav { flex-direction: row; overflow-x: auto; scrollbar-width: none; }
   .sidebar a { white-space: nowrap; padding: 7px 12px; font-size: 14px; }
   main { padding-top: 22px; }
+  .card { scroll-margin-top: 72px; } /* clear the sticky pill bar when a link jumps to a card */
   .cards-2 { grid-template-columns: 1fr; }
   h1 { font-size: 36px; }
   .avatar { width: 64px; height: 64px; font-size: 24px; }
@@ -367,7 +368,7 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 .vol-bar { display: flex; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .vol-done { background: var(--gym); }
 .vol-planned { background: color-mix(in srgb, var(--gym) 28%, transparent); }
-.vol-num { text-align: right; font-variant-numeric: tabular-nums; }
+.vol-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .status.paused { background: var(--line); }
 .pause-form { margin-top: 10px; font-size: 13px; }
 .pause-form summary { cursor: pointer; }
@@ -407,7 +408,7 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 .trend-row > .muted { flex: none; }
 .spark circle { cursor: default; }
 .spark-none { font-size: 11px; color: var(--muted); }
-.vol-sec { margin-left: 6px; font-size: 11px; color: var(--muted); }
+.vol-sec { display: block; font-size: 11px; color: var(--muted); } /* own line under the count, so the narrow column never splits it */
 
 /* Goals, body composition, patterns, exercise drill-down */
 .goal { padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
