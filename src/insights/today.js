@@ -53,7 +53,9 @@ export function todaySummary({ insights, actions, memory = [], holds = [], syncs
   if (waiting) add(`${waiting} decision${waiting === 1 ? "" : "s"} waiting in the action centre.`, "#actionCentre");
   for (const s of syncs) {
     const hours = s.last_ok ? (now - Date.parse(s.last_ok)) / 3_600_000 : Infinity;
-    if (hours >= STALE_HOURS) add(`${cap(s.source)} hasn't synced since ${s.last_ok ? new Date(s.last_ok).toLocaleDateString("en-AU", { day: "numeric", month: "short", timeZone: TZ }) : "ever"}: numbers from it may be out of date.`, null, "attention");
+    if (hours < STALE_HOURS) continue;
+    const since = s.last_ok ? `hasn't synced since ${new Date(s.last_ok).toLocaleDateString("en-AU", { day: "numeric", month: "short", timeZone: TZ })}` : "has never synced";
+    add(`${cap(s.source)} ${since}: numbers from it may be out of date.`, null, "attention");
   }
   return { lines, observed: insights?.date ?? null, calculated_at: new Date(now).toISOString() };
 }
