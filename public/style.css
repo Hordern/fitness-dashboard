@@ -498,3 +498,10 @@ details.intel-reading .reading-headline { font-size: 19px; }
 /* As in the v1.3 mockup: cards carry a hairline border, and today's intelligence a light accent tint. */
 .card { border: 1px solid var(--line); }
 .card.intel { background: color-mix(in srgb, var(--accent) 6%, var(--card)); }
+
+/* Patterns & forecast card */
+.forecasts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--gap); margin: 4px 0 8px; }
+.forecast { background: var(--track); border-radius: 12px; padding: 12px 14px; }
+.forecast .big { font-size: 28px; }
+.pattern-list { margin: 6px 0 4px; padding-left: 18px; }
+.pattern-list li { margin: 4px 0; }

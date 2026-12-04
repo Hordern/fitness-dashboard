@@ -200,6 +200,35 @@ function renderDiscoverySummary(findings = []) {
     ${kinds ? `<div class="caption">Also open: ${kinds}. Findings are patterns in the data to review, not verified deficits.</div>` : ""}`;
 }
 
+// Fitness → Patterns & forecast: tomorrow morning's likely numbers (with the
+// forecast's measured typical miss), the coach's read, and the strongest
+// patterns from your own history. Unusual nights and the rest sit behind "Evidence".
+function renderForecast(p) {
+  const el = $("forecastCard");
+  if (!p?.enough) { el.innerHTML = `<div class="card-head">${label("Recovery patterns & forecast", "spark", "--accent")}</div><div class="empty">${esc(p?.summary ?? "Not enough history yet.")}</div>`; return; }
+  const ai = p.ai?.current ? p.ai : null;
+  const fmt = (d) => new Date(d + "T00:00:00").toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" });
+  const tile = (f) => `<div class="forecast">
+      <div class="caption">${esc(f.label)} tomorrow</div>
+      <div><span class="big">~${Math.round(f.expected)}</span><span class="unit">${esc(f.unit)}</span></div>
+      <div class="caption">usually within ±${f.typical_miss} ${esc(f.unit)}${f.last_night ? ` · last night ${f.last_night.value} (expected ${f.last_night.expected})` : ""}</div>
+    </div>`;
+  const shown = p.patterns.slice(0, 3), more = p.patterns.slice(3);
+  el.innerHTML = `<div class="card-head">${label("Recovery patterns & forecast", "spark", "--accent")}<span class="when">from ${p.days} nights</span></div>
+    <div class="forecasts">${p.forecast.map(tile).join("")}</div>
+    ${ai ? `<p class="interp"><b>Try:</b> ${esc(ai.next)}</p>` : ""}
+    ${shown.length ? `<ul class="pattern-list">${shown.map((x) => `<li>${esc(x.text)} <span class="caption">(${x.nights[0]} vs ${x.nights[1]} nights)</span></li>`).join("")}</ul>` : '<div class="empty">No clear patterns yet.</div>'}
+    <details class="ai-interp"><summary>Evidence${ai ? ` · Claude: ${esc(ai.confidence)} confidence` : ""}</summary>
+      ${ai ? `<div class="caption">Coach's read (${esc(new Date(ai.interpreted_at).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }))}):</div>
+        <ul>${ai.contributors.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : p.ai ? '<div class="caption ai-stale">The coach\'s read is from older data. It updates on the next sync.</div>' : ""}
+      ${more.length ? `<div class="caption">Other patterns:</div><ul>${more.map((x) => `<li>${esc(x.text)} (${x.nights[0]} vs ${x.nights[1]} nights)</li>`).join("")}</ul>` : ""}
+      ${p.trend.length ? `<div class="caption">Last 30 days vs the 30 before: ${p.trend.map((t) => `${esc(t.label)} ${t.prior} → ${t.recent} (${t.change > 0 ? "+" : ""}${t.change})`).join("; ")}.</div>` : ""}
+      <div class="caption" style="margin-top:8px">Unusual nights, last 60 days (2+ signals well outside your usual):</div>
+      ${p.unusual.length ? `<ul>${p.unusual.map((u) => `<li><b>${fmt(u.date)}</b>: ${u.signals.map(esc).join(", ")}; ${u.sleep_h ?? "?"} h sleep</li>`).join("")}</ul>` : '<div class="caption">None.</div>'}
+      <div class="caption">Patterns come from your own history: 8+ nights in each group and a difference well beyond chance. They show what goes together, not what causes what. Not recorded: ${p.unknown.map(esc).join("; ")}.</div>
+    </details>`;
+}
+
 // Fitness → Body composition: the rolling trends and what they can and can't show.
 function renderBodySummary(b) {
   const el = $("bodySummary"), i = b?.interpretation, w = b?.weight_7d;
@@ -1872,6 +1901,7 @@ async function main() {
   renderCheckin(data.checkins ?? []);
   renderAlerts(data.alerts);
   renderIntel(data.reading, data.today, data.context);
+  renderForecast(data.context?.patterns);
   renderDiscoverySummary(data.findings);
   renderBodySummary(data.body);
   renderTrainingSummary(data.lifting, data.context);
