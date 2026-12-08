@@ -267,11 +267,12 @@ function renderTrainingSummary(lifting, context) {
   const t = todayIso();
   const today = lifting.week.find((w) => w.dates.includes(t)) ?? lifting.week.find((w) => w.date === t); // done today, else planned today
   const next = lifting.week.find((w) => w.date > t && !w.dates.length);
+  const todayScore = today && lifting.sessions?.find((x) => today.dates.includes(x.date))?.coach_review;
   const holds = lifting.holds ?? [], suggested = lifting.suggested_holds ?? [];
   const provisional = lifting.plan.sessions.flatMap((ps) => ps.parts.flatMap((p) => p.exercises)).filter((e) => e.derived).length;
   el.innerHTML = `<div class="card-head">${label("Training", "dumbbell", "--gym")}<a class="when" href="#training">Training ›</a></div>
     <div class="summary-rows">
-      <div><span class="muted">Today</span><b>${today ? esc(today.session) : "Rest day"}</b>${today ? `<span class="caption">${today.dates.length ? `${today.exercises_done} of ${today.exercises_total} exercises recorded` : `Planned · not logged yet (${today.exercises_total} exercises)`}</span>` : ""}</div>
+      <div><span class="muted">Today</span><b>${today ? esc(today.session) : "Rest day"}</b>${today ? `<span class="caption">${today.dates.length ? `${today.exercises_done} of ${today.exercises_total} exercises recorded${todayScore ? ` · coach ${todayScore.rating}/10${todayScore.state === "in_progress" ? " so far" : ""}` : ""}` : `Planned · not logged yet (${today.exercises_total} exercises)`}</span>` : ""}</div>
       <div><span class="muted">Next</span><b>${next ? esc(next.session) : "Next week"}</b>${next ? `<span class="caption">${esc(relDay(next.date))}</span>` : ""}</div>
     </div>
     ${holds.length ? `<div class="caption hold-note">Suspended on purpose: ${holds.map((h) => esc(h.exercise)).join(", ")}</div>` : ""}
@@ -714,11 +715,34 @@ function renderLiftSessions(lifting) {
     if (!t) return "";
     const v = t.vs_last;
     return `<div class="lift-stats">
+      ${score(s)}
       <div><span class="stat-label">Working volume</span><b>${nf(t.working_volume_kg ?? t.volume_kg)} kg</b>${v ? `<span class="${v.volume_pct >= 0 ? "up" : "down"}">${signed(v.volume_pct)} vs ${fmtShort(v.date)}</span>${v.same_exercises_pct != null && Math.abs(v.same_exercises_pct - v.volume_pct) >= 5 ? `<span class="muted">${signed(v.same_exercises_pct)} on the same exercises</span>` : ""}` : ""}</div>
       <div><span class="stat-label">Working sets</span><b>${t.working_sets}</b>${t.drop_sets ? `<span class="muted">+ ${t.drop_sets} drop set${t.drop_sets > 1 ? "s" : ""}${t.drop_volume_kg != null ? `, ${nf(t.drop_volume_kg)} kg` : ""}</span>` : ""}${t.drop_sets && t.drop_volume_kg != null ? `<span class="muted">total ${nf((t.working_volume_kg ?? t.volume_kg) + t.drop_volume_kg)} kg with drops</span>` : ""}</div>
+      ${t.working_reps ? `<div><span class="stat-label">Reps</span><b>${t.working_reps}</b><span class="muted">in working sets</span></div>` : ""}
       ${t.minutes ? `<div><span class="stat-label">Duration</span><b>${t.minutes} min</b></div>` : ""}
     </div>`;
   };
+  // The coach's score sits first in the stats row; "so far" while in progress.
+  const score = (s) => {
+    const r = s.coach_review;
+    if (!r) return "";
+    return `<div class="lift-score"><span class="stat-label">Coach's score</span><b>${r.rating}<span class="unit">/10</span></b>${r.state === "in_progress" ? '<span class="muted">so far</span>' : ""}</div>`;
+  };
+  // The coach's discussion, what's left to do today, and next time.
+  const review = (s) => {
+    const r = s.coach_review;
+    if (!r) return (s.coach_comments ?? []).map((c, i, all) => `<div class="comment lift-comment">${all.length > 1 ? `<strong>Part ${i + 1}${i ? "" : " on its own"}</strong>` : ""}${markdown(c)}</div>`).join("")
+      + (s.coach_comments?.length && s.date < CURRENT_SET_COUNT_FROM ? `<div class="caption">This comment was written at the time, before 2 Dec 2026, when drop sets were still counted as working sets. Its set counts can differ from the totals above, which use the current definition.</div>` : "");
+    const when = new Date(r.reviewed_at).toLocaleString("en-AU", { weekday: "short", hour: "numeric", minute: "2-digit" });
+    return `<div class="comment lift-comment">
+        <p class="review-headline"><b>${esc(r.headline)}</b></p>
+        ${markdown(r.discussion)}
+        ${r.still_to_do?.length ? `<div class="still-to-do"><b>Still to do${s.state === "in_progress" ? " today" : ""}</b><ul>${r.still_to_do.map((x) => `<li><b>${esc(x.exercise)}</b>: ${esc(x.target)}</li>`).join("")}</ul></div>` : ""}
+        ${r.next_time ? `<p><b>Next time:</b> ${esc(r.next_time)}</p>` : ""}
+        <div class="caption">Coach's review, ${esc(when)}${r.state === "in_progress" ? ", written mid-workout; it updates as more sets sync" : ""}.</div>
+      </div>`;
+  };
+  const verdictFor = (s, name) => s.coach_review?.assessments?.find((a) => a.exercise === name)?.verdict;
   const summaryLine = (s) => {
     const m = s.summary;
     const vs = s.totals?.vs_last ? ` vs ${fmtShort(s.totals.vs_last.date)}` : "";
@@ -735,16 +759,15 @@ function renderLiftSessions(lifting) {
         <div class="row-date"><b>${relDay(s.date)}</b>${fmtShort(s.date)}</div>
         <div class="row-main">
           <div class="row-title">${esc(s.plan_session ?? s.jefit_name ?? "Workout")}${s.plan_session && s.planned_weekday && asDate(s.date).toLocaleDateString("en-AU", { weekday: "short" }).slice(0, 3) !== s.planned_weekday ? ` <span class="muted">(planned ${s.planned_weekday})</span>` : ""}</div>
-          <div class="row-detail">${stateBadge(s)}${s.parts ? `${esc(partsText(s.parts))} · ` : ""}${summaryLine(s)}${s.totals?.minutes ? ` · ${s.totals.minutes} min` : ""}</div>
+          <div class="row-detail">${s.coach_review ? `<b>${s.coach_review.rating}/10</b> · ` : ""}${stateBadge(s)}${s.parts ? `${esc(partsText(s.parts))} · ` : ""}${summaryLine(s)}${s.totals?.minutes ? ` · ${s.totals.minutes} min` : ""}</div>
         </div>
         <span class="chev">›</span>
       </summary>
       ${stats(s)}
-      ${(s.coach_comments ?? []).map((c, i, all) => `<div class="comment lift-comment">${all.length > 1 ? `<strong>Part ${i + 1}${i ? "" : " on its own"}</strong>` : ""}${markdown(c)}</div>`).join("")}
-      ${s.coach_comments?.length && s.date < CURRENT_SET_COUNT_FROM ? `<div class="caption">This comment was written at the time, before 2 Dec 2026, when drop sets were still counted as working sets. Its set counts can differ from the totals above, which use the current definition.</div>` : ""}
+      ${review(s)}
       <div class="table-scroll"><table class="weeks lift-table">
         <tr><th>Exercise</th><th>Today</th><th>${s.totals?.vs_last ? `vs ${fmtShort(s.totals.vs_last.date)}` : "vs last time"}</th><th>${s.superseded_by ? `Next time <span class="muted">(superseded ${fmtShort(s.superseded_by)})</span>` : "Next time"}</th></tr>
-        ${s.exercises.map((e) => `<tr><td><button class="linkish" data-exercise="${esc(e.exercise)}">${esc(e.exercise)}</button></td>
+        ${s.exercises.map((e) => `<tr><td><button class="linkish" data-exercise="${esc(e.exercise)}">${esc(e.exercise)}</button>${verdictFor(s, e.exercise) ? `<div class="verdict">${esc(verdictFor(s, e.exercise))}</div>` : ""}</td>
           <td>${esc(e.done)}${e.drops ? `<div class="muted">drop ${esc(e.drops)}</div>` : ""}</td>
           <td>${progressText(e.progress && { ...e.progress, text: e.progress.text.replace(/ vs \d+ \w+$/, "") })}</td>
           <td class="${s.superseded_by ? "superseded" : ""}">${e.status === "progress_ready" ? liftChip(e.status) + " " : ""}${esc(e.next.text)}${e.next.suspended ? "" : ` ${exerciseNote({ derived: e.provisional, suggested_hold: e.suggested_hold })}`}${e.next.clarify && !s.superseded_by ? `<div class="clarify">${esc(e.next.clarify)}</div>` : ""}</td></tr>`).join("")}

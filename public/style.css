@@ -505,3 +505,11 @@ details.intel-reading .reading-headline { font-size: 19px; }
 .forecast .big { font-size: 28px; }
 .pattern-list { margin: 6px 0 4px; padding-left: 18px; }
 .pattern-list li { margin: 4px 0; }
+
+/* Gym review: score, verdicts, still to do */
+.lift-score b { color: var(--accent); }
+.lift-score .unit { font-size: 0.55em; color: var(--muted); margin-left: 2px; }
+.lift-table .verdict { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.review-headline { margin: 0 0 6px; }
+.still-to-do { background: color-mix(in srgb, var(--accent) 7%, var(--card)); border-radius: 12px; padding: 10px 14px; margin: 10px 0; }
+.still-to-do ul { margin: 6px 0 0; padding-left: 18px; }

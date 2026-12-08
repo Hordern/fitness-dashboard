@@ -217,5 +217,5 @@ test("totals: working and drop sets and volume are defined once and labelled", a
     { type: "warm-up", weight_kg: 60, reps: 10 }, { type: "default", weight_kg: 145, reps: 24 },
     { type: "default", weight_kg: 145, reps: 24 }, { type: "drop", weight_kg: 115, reps: 13 }, { type: "default", weight_kg: 0, reps: 0 },
   ] }]);
-  assert.deepEqual(t, { working_sets: 2, working_volume_kg: 6960, drop_sets: 1, drop_volume_kg: 1495, volume_kg: 6960 });
+  assert.deepEqual(t, { working_sets: 2, working_reps: 48, working_volume_kg: 6960, drop_sets: 1, drop_volume_kg: 1495, volume_kg: 6960 });
 });
