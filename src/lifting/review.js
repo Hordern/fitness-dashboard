@@ -11,7 +11,7 @@
 
 import crypto from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
-import { runAi } from "../ai/runs.js";
+import { runAi, skippable } from "../ai/runs.js";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import * as z from "zod";
 import { getSetting, query } from "../db.js";
@@ -90,7 +90,7 @@ export async function composeLiftReview(w, plan) {
   const [profile, memory] = await Promise.all([getSetting("athlete_profile"), activeMemory("lifting")]);
   const context = await contextFor(w, plan);
   const hash = workoutHash(w);
-  const response = await runAi("gym-review", { event_key: `gym-review:${hash}`, discretionary: true }, () => new Anthropic().messages.parse({
+  const response = await runAi("gym-review", { event_key: `gym-review:v2:${hash}`, discretionary: true }, () => new Anthropic().messages.parse({
     model: MODEL,
     max_tokens: 4000,
     output_config: { effort: "medium", format: zodOutputFormat(Output) },
@@ -113,7 +113,10 @@ export async function reviewLifting() {
   if (!plan?.sessions) return "no lifting plan";
   const notes = [];
   for (const w of await liftingToReview(plan)) {
-    const { review, usage } = await composeLiftReview(w, plan);
+    // A skipped workout (already reviewed for these sets, or budget reached) doesn't stop the others.
+    const result = await skippable(() => composeLiftReview(w, plan));
+    if (typeof result === "string") { notes.push(`${w.date} ${result}`); continue; }
+    const { review, usage } = result;
     await query(`update gym_sessions set coach_comment = $2 where id = any($1)`, [w.parts.map((p) => p.id), JSON.stringify(review)]);
     notes.push(`${w.date} ${review.rating}/10${review.state === "in_progress" ? " so far" : ""} (${usage.input_tokens} in / ${usage.output_tokens} out)`);
   }
