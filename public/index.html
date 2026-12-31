@@ -17,6 +17,7 @@
   <aside class="sidebar">
     <div class="brand">fitness<span class="brand-dot">.</span></div>
     <nav id="nav">
+      <a href="#insights"><span class="dot" style="--c: var(--accent)"></span>Insights</a>
       <a href="#fitness"><span class="dot" style="--c: var(--heart)"></span>Fitness</a>
       <a href="#training"><span class="dot" style="--c: var(--run)"></span>Training</a>
       <a href="#gym"><span class="dot" style="--c: var(--gym)"></span>Gym</a>
@@ -43,6 +44,13 @@
     <!-- Home (feedback v1.3): the four recovery numbers against Daniel's own normal,
          today's intelligence, then decisions beside discovery and body composition
          beside training. Each summary links to its full view further down. -->
+    <!-- Insights: what the data means, before the data itself. One sentence and
+         three numbers, then twelve answers, each with how it was worked out. -->
+    <section id="insights">
+      <h2>Insights</h2>
+      <div id="insightsBoard"><div class="empty">Loading…</div></div>
+    </section>
+
     <section id="fitness">
       <h2>Fitness</h2>
       <div class="cards cards-4" id="fitnessCards"></div>
@@ -258,6 +266,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.0/dist/chart.umd.js" integrity="sha384-iU8HYtnGQ8Cy4zl7gbNMOhsDTTKX02BTXptVP/vqAWIaTfM7isw76iyZCsjL2eVi" crossorigin="anonymous"></script>
 <script src="https://unpkg.com/@simplewebauthn/browser@13.3.0/dist/bundle/index.umd.min.js"></script>
+<script src="insights.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

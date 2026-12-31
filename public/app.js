@@ -1781,6 +1781,7 @@ async function main() {
   if (!res.ok) throw new Error(`API returned ${res.status}`);
   const data = await res.json();
   renderStatus(data.status);
+  renderBoard(data.board);
   renderCheckin(data.checkins ?? []);
   renderAlerts(data.alerts);
   renderIntel(data.reading, data.today, data.context);

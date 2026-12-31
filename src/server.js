@@ -23,6 +23,7 @@ import { todaySummary } from "./insights/today.js";
 import { activityContext, bodyEvidence, cachedInterpretation } from "./insights/interpret.js";
 import { recoveryEvidence, trainingEvidence } from "./insights/context.js";
 import { crossInsights } from "./insights/cross.js";
+import { insightsBoard } from "./insights/board.js";
 import { GOAL_AREAS, GOAL_MEASURES, NUMERIC_MEASURES, goalProgress, goalValue } from "./insights/goals.js";
 import { adminReport } from "./admin/report.js";
 import { exerciseDrilldown } from "./lifting/session-detail.js";
@@ -125,17 +126,19 @@ app.get("/api/dashboard", async (_req, res, next) => {
     // Everything below is independent: one round of parallel queries. Activity
     // and strength are computed once and shared by the body, goal and training views.
     const today = localDate();
-    const [lifting, insights, memory, actions, lastOk, [todaysRun], activity, cross, alertList, progress, reading, findings, experiments] = await Promise.all([
+    const [lifting, insights, memory, actions, lastOk, [todaysRun], activity, cross, alertList, progress, reading, findings, experiments, board] = await Promise.all([
       liftingSummary(), healthInsights(), activeMemory(), actionCentre(),
       query(`select source, max(finished_at) filter (where ok) as last_ok from sync_runs where source = any($1) group by source`, [SOURCES]),
       query(`select run_type, planned_min, status from plan_days where date = $1`, [today]),
-      activityContext(today), crossInsights(today), alerts(), blockProgress(runningBlock), latestReading(), openFindings(), listExperiments()]);
+      activityContext(today), crossInsights(today), alerts(), blockProgress(runningBlock), latestReading(), openFindings(), listExperiments(),
+      // The insights board is extra: if it fails, the rest of the page still loads.
+      insightsBoard(today).catch((err) => ({ error: err.message }))]);
     const [context, goalView] = await Promise.all([contextData(today, activity, cross), goalData({ weights, health, runs, memory, activity, cross })]);
     res.json({
       config: DASHBOARD, alerts: alertList, weeks, days, health, weights, runs, recent, gym, note: note[0] ?? null, syncs,
       gymPlan, gymLastDone: Object.fromEntries(lastByDay.map((r) => [r.name, r.last])), block, runningBlock, planChanges, liftingPlan, status, checkins, readiness: readiness ?? null,
       blockProgress: progress,
-      lifting, insights, memory, actions, reading, context,
+      lifting, insights, memory, actions, reading, context, board,
       today: todaySummary({ insights, actions, memory, holds: lifting?.holds ?? [], syncs: lastOk, week: lifting?.week ?? [], run: todaysRun ?? null, today }),
       ...goalView,
       findings: labelHolds(findings, lifting),
