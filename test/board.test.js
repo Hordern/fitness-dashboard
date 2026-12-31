@@ -148,3 +148,22 @@ test("scorecard and the whole board build from one call", () => {
   assert.equal(sets.last_week, 8); // 4 workouts × 2 sets in Mon 21 – Sun 27 Dec (every other day)
   assert.ok(board.headline.stats.length >= 2);
 });
+
+test("cut: before the start date the card shows the run-up, and the projection starts from the start date", () => {
+  const before = { start: "2027-01-10", rate_kg_per_week: [0.4, 0.5], target_kg: 78 };
+  const c = B.cutProgress(weighIns(0.3), before, now);
+  assert.equal(c.phase, "before");
+  assert.equal(c.days_to_go, 10);
+  assert.match(c.summary, /starts 10 Jan/);
+  const p = B.projection(c, now);
+  assert.equal(p.starts, "2027-01-10");
+  assert.match(p.summary, /from 10 Jan/);
+  assert.match(B.headline({ cut: c }).sentence, /cut starts 10 Jan/);
+});
+
+test("standouts: the cut leads, then warnings before information", () => {
+  const b = { cut: { enough: true }, running: { enough: true, tone: "warn" }, prs: { enough: true, tone: "ok", count: 2 }, scorecard: { enough: true, tone: "info" }, sleep: { enough: true, tone: "info" } };
+  const s = B.standouts(b);
+  assert.deepEqual(s.featured, ["cut", "running", "prs"]);
+  assert.ok(s.rest.includes("sleep"));
+});

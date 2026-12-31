@@ -39,7 +39,7 @@
     <div id="alerts"></div>
 
     <!-- One line (overall state, next sync, Sync now) that opens to each source's last update. -->
-    <details class="card collapsible status-card" id="dataStatus"><summary class="card-head status-line"><span class="muted">Checking data…</span></summary></details>
+    <details class="card collapsible status-card owner-only" id="dataStatus"><summary class="card-head status-line"><span class="muted">Checking data…</span></summary></details>
 
     <!-- Home (feedback v1.3): the four recovery numbers against Daniel's own normal,
          today's intelligence, then decisions beside discovery and body composition
@@ -54,8 +54,8 @@
     <section id="fitness">
       <h2>Fitness</h2>
       <div class="cards cards-4" id="fitnessCards"></div>
-      <article class="card intel" id="intelCard"></article>
-      <div class="cards cards-2">
+      <article class="card intel owner-only" id="intelCard"></article>
+      <div class="cards cards-2 owner-only">
         <article class="card needs" id="needsYou"></article>
         <article class="card" id="discoverySummary"></article>
       </div>
@@ -63,7 +63,7 @@
         <article class="card" id="bodySummary"></article>
         <article class="card" id="trainingSummary"></article>
       </div>
-      <article class="card" id="goalsCard"></article>
+      <article class="card owner-only" id="goalsCard"></article>
     </section>
 
     <section id="training">
@@ -100,7 +100,7 @@
       </div>
       <!-- Pain and RPE: Garmin doesn't record them, and the PAIN flag depends on them.
            An occasional input, so one line that opens into the form. -->
-      <details class="card collapsible checkin-card" id="checkin"></details>
+      <details class="card collapsible checkin-card owner-only" id="checkin"></details>
     </section>
 
     <section id="gym">
@@ -120,7 +120,7 @@
       <!-- One exercise's history, opened from the exercise name in a workout. -->
       <div class="card" id="exerciseCard" hidden></div>
       <!-- JEFIT's own routine from before the lifting plan: reference only, not used for any check. -->
-      <details class="card collapsible legacy" id="gymPlanCard">
+      <details class="card collapsible legacy owner-only" id="gymPlanCard">
         <summary class="card-head" id="gymPlanHead"></summary>
         <div class="collapsible-body" id="gymPlan"></div>
       </details>
@@ -160,10 +160,10 @@
       <article class="card note" id="note"><span class="muted">No note yet.</span></article>
 
       <!-- Action centre (src/actions/): decisions, questions, changes being watched. -->
-      <article class="card" id="actionCentre"></article>
+      <article class="card owner-only" id="actionCentre"></article>
 
       <!-- Discovery (src/discovery/): findings from the data, and personal experiments. -->
-      <details class="card collapsible" id="discoveryCard">
+      <details class="card collapsible owner-only" id="discoveryCard">
         <summary class="card-head">
           <span class="label" style="--c: var(--coach)">Discovery</span>
           <span class="when" id="discoveryWhen">findings and experiments <span class="chev">›</span></span>
@@ -172,7 +172,7 @@
       </details>
 
       <!-- Shared memory: what every coach keeps in mind (src/memory/store.js). -->
-      <details class="card collapsible" id="memoryCard">
+      <details class="card collapsible owner-only" id="memoryCard">
         <summary class="card-head">
           <span class="label" style="--c: var(--accent)">Shared memory</span>
           <span class="when" id="memoryWhen">what every coach keeps in mind <span class="chev">›</span></span>
@@ -215,7 +215,7 @@
         </form>
       </div>
 
-      <p class="caption admin-link"><a href="admin.html">Admin: syncs, AI cost and budget, decisions</a></p>
+      <p class="caption admin-link owner-only"><a href="admin.html">Admin: syncs, AI cost and budget, decisions</a></p>
     </section>
 
     <!-- Ask: chat with the running coach, the lifting coach or Health Insights about

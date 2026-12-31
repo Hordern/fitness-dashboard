@@ -1154,6 +1154,7 @@ async function postJson(url, body) {
 async function authStatus() {
   const s = await (await fetch("/api/auth/status")).json();
   $("authState").textContent = s.signed_in ? "signed in" : "";
+  document.body.classList.toggle("signed-in", !!s.signed_in); // shows the working parts (.owner-only)
   return s;
 }
 
@@ -1775,6 +1776,7 @@ function trackSections() {
 async function main() {
   trackSections();
   setupSignIn();
+  authStatus().catch(() => {}); // signed in: show the owner-only parts
   setupPlanner();
   setupAsk();
   const res = await fetch("/api/dashboard");

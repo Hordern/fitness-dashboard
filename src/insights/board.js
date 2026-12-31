@@ -61,10 +61,11 @@ export function compare(a, b, min = 5) {
 export const e1rm = (kg, reps) => (kg > 0 && reps > 0 && reps <= 12 ? kg * (1 + reps / 30) : null);
 const bestE1rm = (ex) => Math.max(0, ...workingSets(ex).map((s) => e1rm(s.weight_kg, s.reps) ?? 0));
 
-// The cut, as Daniel set it: when it started and the weekly loss he's aiming
-// for. Stored in the "cut_goal" setting; the default is the plan from 13 Dec 2026
-// (about 1,510 kcal and 170 g protein a day for 0.4–0.5 kg a week).
-export const DEFAULT_CUT = { start: "2026-12-13", rate_kg_per_week: [0.4, 0.5], target_kg: null };
+// The cut, as Daniel set it: when it starts and the weekly loss he's aiming
+// for. Stored in the "cut_goal" setting; the default is the plan he set on
+// 31 Dec 2026: start 10 Jan 2027, 0.4–0.5 kg a week (about 1,510 kcal and
+// 170 g protein a day). Before the start date the card shows the run-up.
+export const DEFAULT_CUT = { start: "2027-01-10", rate_kg_per_week: [0.4, 0.5], target_kg: null };
 
 // ---------- 1. Cut progress ----------
 
@@ -106,14 +107,21 @@ export function cutProgress(weights, cut = DEFAULT_CUT, now = Date.now(), window
     : rate > 0 ? (lo > 0 ? "gaining" : "flat")
     : hi < -slow ? "on track" : "slower than planned";
   const tone = verdict.startsWith("on track") ? "ok" : verdict === "faster than planned" ? "attention" : "warn";
+  const before = now < startT, daysToGo = before ? Math.ceil((startT - now) / DAY) : 0;
   const recomp = fitFat && weight && fitFat.per_week < 0 && (fit("muscle_kg")?.per_week ?? 0) > 0;
   const kg = (v) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(2)} kg`;
   const muscle = fit("muscle_kg");
+  const detail = fitFat && muscle ? `Fat mass ${kg(fitFat.per_week)} a week, muscle ${kg(muscle.per_week)} a week${recomp ? ": losing fat while gaining muscle, so the scale understates progress." : "."}` : null;
+  if (before) return {
+    ...base, enough: true, phase: "before", days_to_go: daysToGo, verdict: `starts in ${daysToGo} day${daysToGo === 1 ? "" : "s"}`, tone: rate > 0 ? "attention" : "info",
+    rate_per_week: rate, margin: weight.margin, n: weight.n, fat: fitFat, muscle, recomp, baseline_kg: nowAvg?.avg ?? null, detail,
+    summary: `Your cut starts ${nice(cut.start)}, in ${daysToGo} day${daysToGo === 1 ? "" : "s"}. Right now your weight is ${nowAvg ? `${nowAvg.avg} kg (7-day average), ` : ""}moving ${kg(rate)} a week.${rate > 0 ? " Holding steady until then makes a cleaner start." : ""}`,
+  };
   return {
-    ...base, enough: true, verdict, tone, rate_per_week: rate, margin: weight.margin, n: weight.n,
+    ...base, enough: true, phase: "during", verdict, tone, rate_per_week: rate, margin: weight.margin, n: weight.n,
     fat: fitFat, muscle, recomp,
     summary: `Your weight is moving ${kg(rate)} a week (±${weight.margin.toFixed(2)}) against a target of −${slow} to −${fast} kg: ${verdict}.`,
-    detail: fitFat && muscle ? `Fat mass ${kg(fitFat.per_week)} a week, muscle ${kg(muscle.per_week)} a week${recomp ? ": losing fat while gaining muscle, so the scale understates progress." : "."}` : null,
+    detail,
   };
 }
 
@@ -125,8 +133,18 @@ export function cutProgress(weights, cut = DEFAULT_CUT, now = Date.now(), window
 export function projection(cutView, now = Date.now()) {
   const base = { title: "Projected goal date" };
   if (!cutView?.enough) return { ...base, enough: false, summary: "Needs a weight trend first." };
-  const from = cutView.since_start?.now_avg ?? cutView.series.at(-1)?.kg;
+  const from = cutView.since_start?.now_avg ?? cutView.baseline_kg ?? cutView.series.at(-1)?.kg;
   const rate = cutView.rate_per_week, [slow, fast] = cutView.target.loss_per_week, mid = (slow + fast) / 2;
+  if (cutView.phase === "before") {
+    const start = tOf(cutView.target.start), target = cutView.target.target_kg;
+    const end8 = iso(start + 56 * DAY), range = [r1(from - fast * 8), r1(from - slow * 8)];
+    const reach = target != null && target < from ? [iso(start + ((from - target) / fast) * 7 * DAY), iso(start + ((from - target) / slow) * 7 * DAY)] : null;
+    return {
+      ...base, enough: true, from, target_kg: target, starts: cutView.target.start, after_8_weeks: { date: end8, kg: range },
+      plan: { per_week: -mid, in_8_weeks: r1(from - mid * 8), target_date: reach?.[0] ?? null }, current: { per_week: rate, in_8_weeks: null, target_date: null },
+      summary: `At ${slow}–${fast} kg a week from ${nice(cutView.target.start)}, you'd be about ${range[0]}–${range[1]} kg by ${nice(end8)}.${reach ? ` Target ${target} kg between ${nice(reach[0])} and ${nice(reach[1])}.` : " Set a target weight to get a date."}`,
+    };
+  }
   const at = (weeks, perWeek) => r1(from + perWeek * weeks);
   const target = cutView.target.target_kg;
   const weeksTo = (perWeek) => (target != null && perWeek < 0 && target < from ? (target - from) / perWeek : null);
@@ -453,7 +471,8 @@ export function scorecard({ workouts, runs, health, weights }, now = Date.now())
 export function headline(b) {
   const parts = [];
   const c = b.cut;
-  if (c?.enough) parts.push(c.recomp && c.rate_per_week > -c.target.loss_per_week[0]
+  if (c?.enough && c.phase === "before") parts.push(`Your cut starts ${nice(c.target.start)}. Until then your weight is ${c.rate_per_week > 0.1 ? "creeping up" : c.rate_per_week < -0.1 ? "already drifting down" : "steady"} (${c.rate_per_week > 0 ? "+" : "−"}${Math.abs(c.rate_per_week).toFixed(1)} kg a week)${c.recomp ? ", with fat falling and muscle rising" : ""}.`);
+  else if (c?.enough) parts.push(c.recomp && c.rate_per_week > -c.target.loss_per_week[0]
     ? `Weight is ${c.rate_per_week > 0 ? "up" : "down"} ${Math.abs(c.rate_per_week).toFixed(1)} kg a week against a ${c.target.loss_per_week.join("–")} kg loss target, but fat is falling and muscle rising: more a recomposition than a cut so far.`
     : `Your weight is ${({ gaining: "going up", flat: "flat", "slower than planned": "falling slower than planned", "faster than planned": "falling faster than planned" })[c.verdict] ?? c.verdict}: ${c.rate_per_week > 0 ? "+" : "−"}${Math.abs(c.rate_per_week).toFixed(1)} kg a week against a ${c.target.loss_per_week.join("–")} kg loss target.`);
   const flags = [
@@ -467,11 +486,30 @@ export function headline(b) {
   return {
     sentence: parts.join(" ") || "Not enough data for a headline yet.",
     stats: [
-      c?.enough ? stat("cut", `${c.rate_per_week > 0 ? "+" : "−"}${Math.abs(c.rate_per_week).toFixed(2)}`, "kg/wk", `target −${c.target.loss_per_week.join(" to −")}`, c.tone) : null,
+      c?.enough && c.phase === "before" ? stat("cut", `${c.days_to_go}`, "days", `to the cut · now ${c.rate_per_week > 0 ? "+" : "−"}${Math.abs(c.rate_per_week).toFixed(1)} kg/wk`, c.tone) : null,
+      c?.enough && c.phase !== "before" ? stat("cut", `${c.rate_per_week > 0 ? "+" : "−"}${Math.abs(c.rate_per_week).toFixed(2)}`, "kg/wk", `target −${c.target.loss_per_week.join(" to −")}`, c.tone) : null,
       b.adherence?.enough ? stat("adherence", `${b.adherence.avg_pct}`, "%", "of planned sets, 4 weeks", b.adherence.tone) : null,
       b.scorecard?.rows.find((r) => r.key === "sleep_h")?.last_week != null ? stat("sleep", `${b.scorecard.rows.find((r) => r.key === "sleep_h").last_week}`, "h", "sleep a night, last week", null) : null,
     ].filter(Boolean),
   };
+}
+
+// ---------- What stands out ----------
+
+// The cut always leads (it's the goal). The other insights are ranked by how
+// much they ask of Daniel: a warning first, then something to watch, then a
+// clear finding or a win, then plain information. The top `n` get the big
+// cards; the rest go in the compact grid.
+const STANDOUT_KEYS = ["adherence", "strength", "prs", "recovery", "bad_days", "sleep", "overreach", "muscles", "running"];
+export function standoutScore(x) {
+  if (!x?.enough) return -1;
+  const base = { warn: 3, attention: 2, ok: 1, info: 0.5 }[x.tone] ?? 0.5;
+  const bonus = (x.clear || x.drivers?.some((d) => d.clear) || x.hrv?.clear ? 0.5 : 0) + (x.count > 0 ? 0.3 : 0) + (x.status === "flag" ? 1 : 0);
+  return base + bonus;
+}
+export function standouts(b, n = 2) {
+  const ranked = STANDOUT_KEYS.map((k) => ({ key: k, score: standoutScore(b[k]) })).filter((x) => x.score >= 0).sort((a, b2) => b2.score - a.score);
+  return { featured: ["cut", ...ranked.slice(0, n).map((x) => x.key)], rest: ranked.slice(n).map((x) => x.key) };
 }
 
 // ---------- Everything together ----------
@@ -493,6 +531,7 @@ export function buildBoard({ weights, health, workouts, runs, volumeRows, cut = 
   };
   b.projection = projection(b.cut, now);
   b.headline = headline(b);
+  b.standouts = standouts(b);
   return b;
 }
 
