@@ -212,7 +212,7 @@ function scoreTile(k) {
 function areaPanel(a, key, b) {
   const icon = { fitness: "run", strength: "dumbbell", health: "heart" }[key];
   return `<article class="card area" id="area-${key}" style="--tone: ${toneVar(a.tone)}; --area: var(${a.color})">
-    <div class="area-head">${label(a.title, icon, a.color)}<span class="pill" style="--tone: ${toneVar(a.tone)}">${({ ok: "on track", attention: "watch", warn: "off track" })[a.tone] ?? ""}</span></div>
+    <div class="area-head">${label(a.title, icon, a.color)}<span class="status-pill" style="--tone: ${toneVar(a.tone)}">${({ ok: "on track", attention: "watch", warn: "off track" })[a.tone] ?? ""}</span></div>
     <p class="area-headline">${esc(a.headline)}</p>
     <div class="scores">${a.kpis.map(scoreTile).join("")}</div>
     ${trendChart(b.series ?? [], a.trend)}

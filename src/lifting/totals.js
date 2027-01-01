@@ -14,6 +14,7 @@ export function workoutTotals(exercises = []) {
   const working_volume_kg = Math.round(setVolume(working));
   return {
     working_sets: working.length,
+    working_reps: working.reduce((a, st) => a + st.reps, 0),
     working_volume_kg,
     drop_sets: drops.length,
     drop_volume_kg: Math.round(setVolume(drops)),

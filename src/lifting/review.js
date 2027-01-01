@@ -1,11 +1,17 @@
-// The coach's comment on each gym workout (7pm, src/daily.js, after the lifting
-// check has frozen the comparison with the plan). One Claude call per workout,
-// with the workout in full, the week's sets per muscle, the whole week's plan
-// and Daniel's profile, so it judges the workout as a whole rather than line by
-// line. Saved on every part of the workout (gym_sessions.coach_comment).
+// The coach's review of each gym workout (src/daily.js, after the lifting check
+// has frozen the comparison with the plan). One Claude call per workout, with
+// the workout in full, the week's sets per muscle, the whole week's plan and
+// Daniel's profile, so it judges the workout as a whole.
+//
+// A workout still in progress is reviewed too ("so far", with what's left to do
+// today), and reviewed again whenever its sets change (a part 2, more sets).
+// The review is stored as JSON in gym_sessions.coach_comment on every part:
+// { v: 2, rating, headline, assessments, discussion, still_to_do, next_time,
+//   state, hash, reviewed_at }. Numbers on the card come from code, not from here.
 
+import crypto from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
-import { runAi } from "../ai/runs.js";
+import { runAi, skippable } from "../ai/runs.js";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import * as z from "zod";
 import { getSetting, query } from "../db.js";
@@ -16,39 +22,59 @@ import { activeMemory, memoryPrompt } from "../memory/store.js";
 const MODEL = process.env.CLAUDE_MODEL ?? "claude-opus-5-5";
 
 const Output = z.object({
-  comment: z.string().describe("The review in markdown, 60–120 words, as described in the instructions."),
+  rating: z.number().describe("Overall score out of 10, in half points (e.g. 7.5). For a workout in progress, the score so far."),
+  headline: z.string().describe("One sentence: how the workout went overall."),
+  assessments: z.array(z.object({
+    exercise: z.string().describe("The plan's name for it, exactly as in workout.vs_plan.exercises[].exercise (the dashboard matches on it); for an exercise not in the plan, its name from workout.exercises"),
+    verdict: z.string().describe("At most 8 words, e.g. 'Excellent progression' or 'Down from 12/11/10'"),
+  })).describe("One per exercise done, in the order done"),
+  discussion: z.string().describe("Markdown, 100–200 words: the coach's discussion, as described in the instructions"),
+  still_to_do: z.array(z.object({
+    exercise: z.string(),
+    target: z.string().describe("Load × sets and the rep target, e.g. '66 kg × 3, 10–12 reps'"),
+  })).describe("Planned work still to do today or as a part 2 (empty when the workout is complete, or when nothing more should be added)"),
+  next_time: z.string().describe("One or two short lines: what to do next time this session comes round"),
 });
 
-const SYSTEM = `You are Daniel's strength coach, writing a short review of a gym workout he has just logged. It appears on his fitness dashboard above a table that already lists every exercise, the sets, the change vs last time and the next target, so don't repeat that table.
+const SYSTEM = `You are Daniel's strength coach, reviewing a gym workout he has logged. Your review sits under a card that already shows the score you give, the working sets, reps, volume and duration, and a table of every exercise with the sets, the change vs last time and the next target.
 
-How to write it:
-- Plain, warm English, as you'd say it to him after the session. No jargon (no "e1RM", "rep drop-off", "under load", "below range"), no engine terms, no hedging.
-- Judge the workout as a whole first: one or two sentences on how it went overall and why (progress on the main lifts, volume compared like with like, how it fits the week).
-- Then what went well and what to work on, balanced and honest. Mention only the lifts that tell the story, usually two to four; most lines need no comment. Positives are as important as things to improve.
-- Use the week: the sets done so far per muscle and what the remaining plan sessions this week will add. Say if a muscle is short or well covered for the week, and whether anything needs adding or can be dropped in the next session.
-- Volume: total tonnage rises when exercises are added, so compare the same exercises (same_exercises_pct) before calling it strength progress.
-- Finish with the one or two most useful things for next time, as a short line. If something needs Daniel's decision (e.g. the plan's load looks out of date), ask it as a question.
-- Format: a short opening paragraph, then at most four '- ' bullets, each starting with a **bold** lift or muscle. No headings, no tables.
-- Facts come only from the JSON. Working sets exclude warm-ups and drop sets. If something is missing, leave it out rather than guess.`;
+What to write:
+- rating: an honest score out of 10 in half points, judged on effort and progress against this session's last outing and the plan, not on volume alone. A solid, ordinary session is 7; a clear progression day 8–9; a flat or cut-short one 5–6. If state is "in_progress", score what's done so far.
+- headline: one plain sentence on the workout overall.
+- assessments: a few words per exercise, named as in workout.vs_plan.exercises, like "Excellent progression", "Solid; correct 2-set dose", "Down from 12/11/10", "Only 3 weighted sets".
+- discussion: talk him through it like a good coach after the session. Lead with the biggest positive, with the numbers that prove it (e.g. "42 reps on 24 Nov, 45 today"). Then what was flat and what to do about it (e.g. "don't increase either next time"), and whether it's a concern from one session. Use the week's sets per muscle: say if a muscle is short or already well covered. Short paragraphs, warm and direct, no jargon ("e1RM", "under load"), no headings or tables.
+- still_to_do: if planned exercises are missing (workout.vs_plan.missing) and it's in progress or recent, list what's left with load, sets and rep target from the plan, so it can be done as a part 2. Leave out anything held by a confirmed constraint, and anything you'd advise skipping today; say why in the discussion.
+- next_time: the one or two most useful things for next time.
+- Comparisons: the table beside your review compares each exercise with workout.vs_plan.vs_last_same_session (the last time this session was done). Verdicts use that same comparison, so they never contradict the table. If you also cite an older session in the discussion, give its date.
+- Keep the headline, discussion and still_to_do consistent: if you advise skipping something, don't count it as still to do.
+- Facts come only from the JSON. Working sets exclude warm-ups and drop sets. Compare like with like (same_exercises_pct) before calling it progress. If something is missing, leave it out rather than guess.`;
 
-// Workouts checked against the plan whose parts haven't all been reviewed (last 3
-// days). A workout still missing exercises on its own day waits a day: a part 2
-// may follow, and the review should see the whole workout.
+// A fingerprint of the workout's sets: the review is redone when it changes.
+export const workoutHash = (w) => crypto.createHash("sha1")
+  .update(JSON.stringify([w.parts.map((p) => p.id), w.exercises.map((e) => [e.name, (e.sets ?? []).map((st) => [st.type, st.weight_kg, st.reps])])]))
+  .digest("hex").slice(0, 16);
+
+const storedHash = (text) => { try { return JSON.parse(text)?.hash ?? null; } catch { return null; } };
+
+// Workouts from the last 3 days, checked against the plan, whose review is
+// missing or was written for different sets. In-progress workouts included.
 export async function liftingToReview(plan, today = localToday()) {
   const rows = await query(`select id, date::text, name, exercises, raw, plan_check, coach_comment from gym_sessions where date >= current_date - 10`);
   const since = new Date(Date.parse(today) - 3 * 86_400_000).toISOString().slice(0, 10);
   return joinParts(rows, plan).reverse()
-    .filter((w) => w.parts.every((p) => p.plan_check) && w.parts.some((p) => !p.coach_comment) && w.parts.at(-1).date >= since)
-    .filter((w) => workoutState(w.parts.at(-1).plan_check, today) !== "in_progress");
+    .filter((w) => w.parts.every((p) => p.plan_check) && w.parts.at(-1).date >= since)
+    .filter((w) => w.parts.some((p) => storedHash(p.coach_comment) !== workoutHash(w)));
 }
 
 const localToday = () => new Date().toLocaleDateString("en-CA", { timeZone: process.env.TZ ?? "Australia/Melbourne" });
 
-async function contextFor(w, plan) {
+async function contextFor(w, plan, today = localToday()) {
   const history = joinParts(await query(`select id, date::text, name, exercises, raw from gym_sessions where date >= $1::date - 120 and date <= $1`, [w.parts.at(-1).date]), plan);
   const detail = await liftSessionDetail(w, { plan, history });
   return {
     workout: { ...detail, plan_check: w.parts.at(-1).plan_check },
+    // From the fresh comparison: the frozen plan_check may predate later sets.
+    state: detail.vs_plan ? workoutState({ ...detail.vs_plan, date: w.parts.at(-1).date }, today) : null,
     ...(w.parts.length > 1 && { parts_note: `Done in ${w.parts.length} parts; review the whole workout.` }),
     week_sets_per_muscle: weekVolume(plan, history, w.parts.at(-1).date),
     week_plan: plan.sessions.map((ps) => ({
@@ -63,7 +89,8 @@ async function contextFor(w, plan) {
 export async function composeLiftReview(w, plan) {
   const [profile, memory] = await Promise.all([getSetting("athlete_profile"), activeMemory("lifting")]);
   const context = await contextFor(w, plan);
-  const response = await runAi("gym-review", { event_key: `gym-review:${w.parts.map((p) => p.id).join("+")}`, discretionary: true }, () => new Anthropic().messages.parse({
+  const hash = workoutHash(w);
+  const response = await runAi("gym-review", { event_key: `gym-review:v2:${hash}`, discretionary: true }, () => new Anthropic().messages.parse({
     model: MODEL,
     max_tokens: 4000,
     output_config: { effort: "medium", format: zodOutputFormat(Output) },
@@ -77,7 +104,8 @@ export async function composeLiftReview(w, plan) {
   if (response.stop_reason === "refusal") throw new Error(`Claude declined: ${response.stop_details?.category ?? "unknown"}`);
   const out = response.parsed_output;
   if (!out) throw new Error(`No structured output (stop_reason ${response.stop_reason})`);
-  return { comment: out.comment.trim(), usage: response.usage };
+  const review = { v: 2, ...out, state: context.state, hash, reviewed_at: new Date().toISOString(), model: response.model };
+  return { review, usage: response.usage };
 }
 
 export async function reviewLifting() {
@@ -85,9 +113,12 @@ export async function reviewLifting() {
   if (!plan?.sessions) return "no lifting plan";
   const notes = [];
   for (const w of await liftingToReview(plan)) {
-    const { comment, usage } = await composeLiftReview(w, plan);
-    await query(`update gym_sessions set coach_comment = $2 where id = any($1) and coach_comment is null`, [w.parts.map((p) => p.id), comment]);
-    notes.push(`${w.date} (${usage.input_tokens} in / ${usage.output_tokens} out)`);
+    // A skipped workout (already reviewed for these sets, or budget reached) doesn't stop the others.
+    const result = await skippable(() => composeLiftReview(w, plan));
+    if (typeof result === "string") { notes.push(`${w.date} ${result}`); continue; }
+    const { review, usage } = result;
+    await query(`update gym_sessions set coach_comment = $2 where id = any($1)`, [w.parts.map((p) => p.id), JSON.stringify(review)]);
+    notes.push(`${w.date} ${review.rating}/10${review.state === "in_progress" ? " so far" : ""} (${usage.input_tokens} in / ${usage.output_tokens} out)`);
   }
   return notes.length ? `reviewed ${notes.join("; ")}` : "nothing to review";
 }

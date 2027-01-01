@@ -2,3 +2,5 @@ node_modules
 .env
 .git
 .venv
+# Offline Phase B research: not part of the app image
+research

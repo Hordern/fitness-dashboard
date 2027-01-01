@@ -263,6 +263,16 @@ export function analyseSession(session, plan, history) {
 // "last time" can be found).
 export const suspendedText = (hold) => `Intentionally suspended: ${hold.text} Released only after a review.`;
 
+// Reviews are stored in gym_sessions.coach_comment: a JSON object (src/lifting/
+// review.js) or, for older workouts, plain markdown. The latest structured
+// review wins; plain ones are kept as they were.
+function reviewsOf(parts) {
+  const texts = [...new Set(parts.map((p) => p.coach_comment).filter(Boolean))];
+  const parse = (t) => { try { const r = JSON.parse(t); return r?.v === 2 ? r : null; } catch { return null; } };
+  const structured = texts.map(parse).filter(Boolean).sort((a, b) => (a.reviewed_at < b.reviewed_at ? 1 : -1));
+  return { coach_review: structured[0] ?? null, coach_comments: texts.filter((t) => !parse(t)) };
+}
+
 export async function recentLifting(days = 14) {
   const plan = await getLiftingPlan();
   if (!plan?.sessions) return { plan: plan ?? null, sessions: [] };
@@ -274,8 +284,9 @@ export async function recentLifting(days = 14) {
   // others are compared with the current plan (marked live).
   const sessions = history.filter((w) => w.parts.at(-1).date >= cutoff).map((w) => ({
     id: w.id,
-    // One comment per review; a part 1 reviewed alone keeps its own comment.
-    coach_comments: [...new Set(w.parts.map((p) => p.coach_comment).filter(Boolean))],
+    // The coach's review: structured (score, verdicts, still to do) since Dec
+    // 2026, plain markdown before. One per review; a part 1 reviewed alone keeps its own.
+    ...reviewsOf(w.parts),
     parts: w.parts.length > 1 ? w.parts.map((p) => ({ date: p.date, time: clock(startOf(p)) })) : undefined,
     ...(isFrozen(w) ? { ...w.parts.at(-1).plan_check, frozen: true } : { ...checkWorkout(w, plan, history).check, frozen: false }),
     // Totals are facts about the sets, so they're always worked out fresh.
@@ -325,6 +336,17 @@ export async function recentLifting(days = 14) {
     const hold = holdFor(holds, names), maybe = !hold && holdFor(suggested, names);
     if (hold) e.held = { id: hold.id, text: hold.text, text_shown: suspendedText(hold) };
     if (maybe) e.suggested_hold = { id: maybe.id, text: maybe.text };
+  }
+  // Each logged exercise carries its plan prescription's standing, so the Gym
+  // page can tell approved targets from inferred ones (v1.5 A2): `provisional`
+  // when the prescription was derived from past sessions and not yet confirmed.
+  for (const s of sessions) {
+    const ps = plan?.sessions.find((x) => x.name === s.plan_session);
+    for (const e of s.exercises ?? []) {
+      const pe = ps?.parts.flatMap((p) => p.exercises).find((x) => x.name === e.exercise);
+      if (pe?.derived) e.provisional = pe.derived;
+      if (pe?.suggested_hold) e.suggested_hold = pe.suggested_hold;
+    }
   }
   const shown = (h) => ({ id: h.id, exercise: h.exercise, text: h.text, review_on: h.review_on, text_shown: suspendedText(h) });
   return { plan, sessions, week_volume: weekVolume(plan, history, today), holds: holds.map(shown), suggested_holds: suggested.map(shown) };

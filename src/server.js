@@ -24,6 +24,7 @@ import { activityContext, bodyEvidence, cachedInterpretation } from "./insights/
 import { recoveryEvidence, trainingEvidence } from "./insights/context.js";
 import { crossInsights } from "./insights/cross.js";
 import { insightsBoard } from "./insights/board.js";
+import { patternsEvidence } from "./insights/patterns.js";
 import { GOAL_AREAS, GOAL_MEASURES, NUMERIC_MEASURES, goalProgress, goalValue } from "./insights/goals.js";
 import { adminReport } from "./admin/report.js";
 import { exerciseDrilldown } from "./lifting/session-detail.js";
@@ -149,13 +150,13 @@ app.get("/api/dashboard", async (_req, res, next) => {
   }
 });
 
-// Recovery and training: the rule reading and Claude's cached interpretation
-// of the same evidence (shown only while current).
+// Recovery, training and patterns: the rule reading and Claude's cached
+// interpretation of the same evidence (shown only while current).
 async function contextData(today, activity, cross) {
-  const [recovery, training] = await Promise.all([recoveryEvidence(today), trainingEvidence(today, activity, cross)]);
+  const [recovery, training, patterns] = await Promise.all([recoveryEvidence(today), trainingEvidence(today, activity, cross), patternsEvidence(today)]);
   const view = async (e) => ({ rule_reading: e.rule_reading, unknown: e.unknown, observed_until: e.observed_until, ai: await cachedInterpretation(e) });
-  const [r, t] = await Promise.all([view(recovery), view(training)]);
-  return { recovery: r, training: t };
+  const [r, t, p] = await Promise.all([view(recovery), view(training), cachedInterpretation(patterns)]);
+  return { recovery: r, training: t, patterns: { ...patterns, ai: p } };
 }
 
 // Discovery findings say whether the exercise behind them is held (confirmed

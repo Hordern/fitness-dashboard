@@ -174,7 +174,8 @@ export function forDisplay(chat) {
   const turns = chat.messages.slice(2) // the data snapshot and its acknowledgement stay hidden
     .map((m) => ({ role: m.role, text: textOf(m.content).trim(), images: imageCount(m.content) }))
     .filter((m) => m.text);
-  return { id: chat.id, topic: chat.topic, label: PERSONAS[chat.topic]?.label, turns };
+  // started_at is also when the data snapshot was taken; newer data comes from the tools.
+  return { id: chat.id, topic: chat.topic, label: PERSONAS[chat.topic]?.label, started_at: chat.created_at, turns };
 }
 
 export async function latestChat(topic) {
