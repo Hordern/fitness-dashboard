@@ -167,3 +167,23 @@ test("standouts: the cut leads, then warnings before information", () => {
   assert.deepEqual(s.featured, ["cut", "running", "prs"]);
   assert.ok(s.rest.includes("sleep"));
 });
+
+test("executive view: twelve weekly rows, three areas with four scorecards each, and a summary led by the goal", () => {
+  const ws = Array.from({ length: 40 }, (_, i) => workout(i * 2, i % 2 ? "Legs A" : "Back & Chest A", [["Leg press", [set(150, 12), set(150, 12)]]]));
+  const h = healthDays(120, (d) => ({ readiness_score: 70, hrv_last_night: d < 10 ? 32 : 42 + (d % 3), resting_hr: 53 + (d % 2), acute_load: 100, sleep_s: 6.5 * 3600 }));
+  const board = B.buildBoard({ weights: weighIns(0.3), health: h, workouts: ws, runs: [{ date: day(52), duration_s: 1800 }], volumeRows: [vrow("Quads", 4, [4, 2, 4, 4])], cut: { ...cut, start: "2027-01-10" } }, now);
+  assert.equal(board.series.length, 12);
+  assert.equal(board.series.at(-1).partial, true);
+  for (const k of ["fitness", "strength", "health"]) assert.equal(board.areas[k].kpis.length, 4, k);
+  assert.equal(board.areas.fitness.tone, "warn"); // 52 days since a run
+  assert.match(board.areas.health.headline, /HRV is below your usual range/);
+  assert.equal(board.executive[0].area, "Goal");
+  assert.match(board.executive[0].text, /starts 10 Jan/);
+});
+
+test("kpi status: met is ok, within 15% is attention, beyond is warn; lower-is-better flips it", () => {
+  assert.equal(B.kpiStatus(90, 85), "ok");
+  assert.equal(B.kpiStatus(75, 85), "attention");
+  assert.equal(B.kpiStatus(50, 85), "warn");
+  assert.equal(B.kpiStatus(50, 55, false), "ok");
+});

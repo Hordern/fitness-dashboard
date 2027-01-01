@@ -545,3 +545,28 @@ details p { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 /* Visitors see the story; the working parts (decisions, memory, check-ins,
    admin) show once Daniel is signed in. */
 body:not(.signed-in) .owner-only { display: none !important; }
+
+/* ---------- Executive view (v3) ---------- */
+.exec { background: linear-gradient(135deg, #1f2a37 0%, #27384a 100%); color: #f6f3ee; padding: 24px 26px; }
+.exec .when { color: #c9d2dc; }
+.exec-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 14px; }
+.exec-title { font: 600 clamp(24px, 2.8vw, 32px)/1.1 var(--serif); letter-spacing: -0.01em; }
+.exec-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.exec-lines li { display: grid; grid-template-columns: 84px 1fr; gap: 12px; align-items: baseline; font-size: 16px; line-height: 1.45; padding-left: 12px; border-left: 3px solid var(--tone); }
+.exec-area { font-size: 12px; font-weight: 700; color: #c9d2dc; text-transform: none; }
+@media (max-width: 560px) { .exec-lines li { grid-template-columns: 1fr; gap: 2px; } }
+.areas { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); margin-top: var(--gap); }
+.area { border-top: 5px solid var(--area); display: flex; flex-direction: column; gap: 12px; margin: 0; }
+.area-head { display: flex; justify-content: space-between; align-items: center; }
+.area-head .label { font-size: 18px; }
+.area-headline { font-weight: 600; font-size: 15px; line-height: 1.45; margin: 0; min-height: 4.3em; }
+.scores { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.score { background: color-mix(in srgb, var(--tone) 7%, var(--card)); border: 1px solid color-mix(in srgb, var(--tone) 25%, var(--line)); border-radius: 12px; padding: 10px 12px; }
+.score-label { font-size: 12px; color: var(--muted); font-weight: 600; }
+.score-value { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; margin-top: 2px; color: color-mix(in srgb, var(--tone) 55%, var(--text)); }
+.score-value .unit { font-size: 13px; color: var(--muted); margin-left: 4px; font-weight: 500; }
+.score-foot { display: flex; justify-content: space-between; gap: 6px; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.score-delta { font-weight: 600; color: var(--text); white-space: nowrap; }
+.trend { margin: 4px 0 0; }
+.trend figcaption { font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
+.board-foot { margin-top: 14px; }

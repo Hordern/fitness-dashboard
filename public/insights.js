@@ -136,39 +136,7 @@ function diffBars(rows, unit = "pts", w = 300) {
 
 // ---------- The board ----------
 
-// ---------- The board ----------
-//
-// Laid out like a good KPI dashboard: the headline and four key numbers, each
-// against its target with a trend; then the insights that stand out most as
-// large cards; this week at a glance; and everything else as compact tiles
-// that open to their chart and method.
-
 const fmtCell = (v, key) => (v == null ? "–" : key === "steps" ? Number(v).toLocaleString() : v);
-
-// One key number: label, value, the target it's judged against, its change,
-// a small trend, and a status colour along the top.
-function kpi({ title, value, unit, target, delta, deltaTone, spark: sp, tone, href }) {
-  return `<a class="kpi" href="${href ?? "#insights"}" style="--tone: ${toneVar(tone)}">
-    <div class="kpi-title">${esc(title)}</div>
-    <div class="kpi-value"><span class="big">${esc(value)}</span>${unit ? `<span class="unit">${esc(unit)}</span>` : ""}</div>
-    ${target ? `<div class="kpi-target">${esc(target)}</div>` : ""}
-    <div class="kpi-foot">${delta ? `<span class="chip" style="--tone: ${toneVar(deltaTone ?? "info")}">${esc(delta)}</span>` : "<span></span>"}${sp ?? ""}</div>
-  </a>`;
-}
-
-function kpis(b) {
-  const c = b.cut, a = b.adherence, s = b.strength, sc = b.scorecard;
-  const row = (k) => sc?.rows.find((r) => r.key === k);
-  const out = [];
-  if (c?.enough) out.push(c.phase === "before"
-    ? kpi({ title: "Cut starts", value: fmtShort(c.target.start), unit: "", target: `target −${c.target.loss_per_week.join(" to −")} kg a week`, delta: `now ${sgn(c.rate_per_week, 2)} kg/wk`, deltaTone: c.rate_per_week > 0 ? "attention" : "ok", spark: miniLine(c.series.slice(-21).map((x) => x.kg), "--weight"), tone: c.tone, href: "#cutCard" })
-    : kpi({ title: "Weight trend", value: sgn(c.rate_per_week, 2), unit: "kg/wk", target: `target −${c.target.loss_per_week.join(" to −")}`, delta: c.verdict, deltaTone: c.tone, spark: miniLine(c.series.slice(-21).map((x) => x.kg), "--weight"), tone: c.tone, href: "#cutCard" }));
-  if (a?.enough) out.push(kpi({ title: "Plan adherence", value: `${a.avg_pct}`, unit: "%", target: "target 85% of planned sets", delta: a.trend, deltaTone: a.trend === "slipping" ? "warn" : a.trend === "improving" ? "ok" : "info", spark: miniLine(a.weeks.map((w) => w.pct), "--gym"), tone: a.tone, href: "#adherenceCard" }));
-  if (s?.enough) out.push(kpi({ title: "Strength", value: `${s.up}/${s.up + s.flat + s.down}`, unit: "lifts up", target: "12 weeks, estimated 1-rep max", delta: s.down ? `${s.down} down` : "none down", deltaTone: s.down ? "attention" : "ok", tone: s.tone, href: "#strengthCard" }));
-  const rd = row("readiness"), sl = row("sleep_h");
-  if (rd?.last_week != null) out.push(kpi({ title: "Recovery", value: `${rd.last_week}`, unit: "readiness", target: sl?.last_week != null ? `${sl.last_week} h sleep a night, last week` : "last week's average", delta: rd.prior_4 != null ? `${sgn(rd.last_week - rd.prior_4, 0)} vs 4 weeks` : null, deltaTone: rd.prior_4 != null && rd.last_week < rd.prior_4 - 2 ? "attention" : "ok", tone: b.overreach?.tone ?? "info", href: "#overreachCard" }));
-  return out.join("");
-}
 
 // The visual and extra lines for each insight, used in big cards and tiles alike.
 function insightBody(key, b) {
@@ -206,27 +174,80 @@ function tile(key, b) {
   </details>`;
 }
 
+// ---------- Executive view ----------
+
+// A 12-week trend: bars or a line, with the target as a dashed line or the
+// usual range shaded. The current week (partial) is drawn lighter.
+function trendChart(series, { key, label: title, target, band, type = "bar", color = "--info" }, w = 340, h = 150) {
+  const pts = series.map((s) => ({ week: s.week, v: s[key], partial: s.partial }));
+  const vals = pts.map((p) => p.v).filter((v) => v != null);
+  if (vals.length < 2) return `<div class="empty">Not enough weeks of data for a trend.</div>`;
+  const refs = [target, band?.lo, band?.hi].filter((v) => v != null);
+  const lo = type === "bar" ? 0 : Math.min(...vals, ...refs) * 0.95, hi = Math.max(...vals, ...refs, 1) * 1.08;
+  const L = 30, R = 6, T = 10, B = 22, n = pts.length, step = (w - L - R) / n;
+  const x = (i) => L + i * step + step / 2, y = (v) => T + ((hi - v) / (hi - lo || 1)) * (h - T - B);
+  const ticks = [lo, (lo + hi) / 2, hi].map((v) => Math.round(v));
+  const bars = type === "bar" ? pts.map((p, i) => p.v == null ? "" : `<rect x="${(x(i) - step * 0.32).toFixed(1)}" y="${y(p.v).toFixed(1)}" width="${(step * 0.64).toFixed(1)}" height="${Math.max(0, y(lo) - y(p.v)).toFixed(1)}" rx="3" fill="var(${color})" opacity="${p.partial ? 0.35 : 0.85}"><title>Week of ${esc(fmtShort(p.week))}: ${p.v}${p.partial ? " (so far)" : ""}</title></rect>`).join("") : "";
+  const line = type === "line" ? (() => { const seg = pts.map((p, i) => p.v == null ? null : `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).filter(Boolean); return `<polyline points="${seg.join(" ")}" fill="none" stroke="var(${color})" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>${pts.map((p, i) => p.v == null ? "" : `<circle cx="${x(i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="${i === n - 1 ? 4 : 2.6}" fill="${i === n - 1 ? `var(${color})` : "var(--card)"}" stroke="var(${color})" stroke-width="1.8"><title>Week of ${esc(fmtShort(p.week))}: ${p.v}</title></circle>`).join("")}`; })() : "";
+  return `<figure class="trend"><figcaption>${esc(title)} · 12 weeks</figcaption>
+    <svg class="chart-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(`${title}, last 12 weeks: ${vals.join(", ")}`)}">
+      ${ticks.map((t) => `<line x1="${L}" x2="${w - R}" y1="${y(t)}" y2="${y(t)}" class="grid"/><text x="${L - 5}" y="${y(t) + 4}" text-anchor="end" class="axis">${t}</text>`).join("")}
+      ${band ? `<rect x="${L}" y="${y(band.hi)}" width="${w - L - R}" height="${Math.max(0, y(band.lo) - y(band.hi))}" class="corridor"/>` : ""}
+      ${bars}${line}
+      ${target != null ? `<line x1="${L}" x2="${w - R}" y1="${y(target)}" y2="${y(target)}" class="target"/><text x="${w - R}" y="${y(target) - 4}" text-anchor="end" class="axis strong">target ${target}</text>` : ""}
+      ${pts.map((p, i) => i % 3 === 0 || i === n - 1 ? `<text x="${x(i)}" y="${h - 6}" text-anchor="middle" class="axis">${esc(fmtShort(p.week))}</text>` : "").join("")}
+    </svg></figure>`;
+}
+
+// A scorecard: value, target, change over 4 weeks, status.
+function scoreTile(k) {
+  const d = k.delta == null || k.delta === 0 ? "" : `${k.delta > 0 ? "▲" : "▼"} ${Math.abs(k.delta)}`;
+  return `<div class="score" style="--tone: ${toneVar(k.status)}">
+    <div class="score-label">${esc(k.label)}</div>
+    <div class="score-value">${k.value == null ? "–" : esc(k.value)}${k.unit && k.value != null ? `<span class="unit">${esc(k.unit)}</span>` : ""}</div>
+    <div class="score-foot"><span>${esc(k.target_text ?? "")}</span>${d ? `<span class="score-delta" title="Last 4 weeks vs the 4 before">${d}</span>` : ""}</div>
+  </div>`;
+}
+
+function areaPanel(a, key, b) {
+  const icon = { fitness: "run", strength: "dumbbell", health: "heart" }[key];
+  return `<article class="card area" id="area-${key}" style="--tone: ${toneVar(a.tone)}; --area: var(${a.color})">
+    <div class="area-head">${label(a.title, icon, a.color)}<span class="pill" style="--tone: ${toneVar(a.tone)}">${({ ok: "on track", attention: "watch", warn: "off track" })[a.tone] ?? ""}</span></div>
+    <p class="area-headline">${esc(a.headline)}</p>
+    <div class="scores">${a.kpis.map(scoreTile).join("")}</div>
+    ${trendChart(b.series ?? [], a.trend)}
+  </article>`;
+}
+
+// ---------- The board ----------
+//
+// Read like an executive BI dashboard: a summary of four lines (the goal, then
+// one per area), then Fitness, Strength and Health, each with its headline,
+// four scorecards against targets and a 12-week trend; then deep dives.
+
 function renderBoard(b) {
   const el = $("insightsBoard");
   if (!el) return;
   if (!b || b.error) { el.innerHTML = `<div class="empty">Insights unavailable${b?.error ? `: ${esc(b.error)}` : ""}.</div>`; return; }
-  const featured = b.standouts?.featured ?? ["cut", "adherence", "strength"];
-  const rest = b.standouts?.rest ?? Object.keys(META).filter((k) => !featured.includes(k));
-  const sc = b.scorecard;
+  const ar = b.areas ?? {}, sc = b.scorecard;
+  const weekOf = b.series?.at(-1)?.week;
+  const deep = ["adherence", "strength", "muscles", "prs", "recovery", "sleep", "overreach", "bad_days", "running"].filter((k) => b[k]);
   const arrow = (r) => { if (r.last_week == null || r.prior_4 == null || r.prior_4 === 0) return ""; const d = (r.last_week - r.prior_4) / Math.abs(r.prior_4); return Math.abs(d) < 0.05 ? '<span class="flat">→</span>' : d > 0 ? '<span class="up">↑</span>' : '<span class="down">↓</span>'; };
   el.innerHTML = `
-    <article class="card hero">
-      <p class="headline-sentence">${esc(b.headline.sentence)}</p>
-      <div class="kpis">${kpis(b)}</div>
+    <article class="card exec">
+      <div class="exec-head"><span class="exec-title">Executive summary</span>${weekOf ? `<span class="when">week of ${esc(fmtShort(weekOf))}</span>` : ""}</div>
+      <ul class="exec-lines">${(b.executive ?? []).map((e) => `<li style="--tone: ${toneVar(e.tone)}"><span class="exec-area">${esc(e.area)}</span><span>${esc(e.text)}</span></li>`).join("")}</ul>
     </article>
-    <h3 class="board-h">What stands out</h3>
-    <div class="featured">${featured.map((k, i) => { const [title, icon, color, id] = META[k];
-      return insightCard(id, title, icon, color, b[k], insightBody(k, b), k === "cut" ? `<span class="when">${b.cut?.phase === "before" ? "starts" : "since"} ${esc(fmtShort(b.cut.target.start))}</span>` : k === "overreach" && b.overreach?.enough ? `<span class="pill" style="--tone: ${toneVar(b.overreach.tone)}">${esc(b.overreach.status)}</span>` : "").replace('class="card insight"', `class="card insight${i === 0 ? " lead" : ""}"`); }).join("")}</div>
-    <h3 class="board-h">This week at a glance</h3>
-    <article class="card glance" id="scorecardCard">
-      <table class="scorecard"><thead><tr><th></th><th>This week<br><span class="caption">so far</span></th><th>Last week</th><th>4-week avg</th></tr></thead>
-        <tbody>${sc.rows.map((r) => `<tr><th>${esc(r.label)}</th><td>${fmtCell(r.this_week, r.key)}</td><td><b>${fmtCell(r.last_week, r.key)}</b> ${arrow(r)}</td><td>${fmtCell(r.prior_4, r.key)}</td></tr>`).join("")}</tbody></table>
-    </article>
-    <h3 class="board-h">More insights <span class="caption">tap one to see the chart</span></h3>
-    <div class="tiles">${rest.map((k) => tile(k, b)).join("")}</div>`;
+    <div class="areas">${["fitness", "strength", "health"].filter((k) => ar[k]).map((k) => areaPanel(ar[k], k, b)).join("")}</div>
+    <h3 class="board-h">Deep dives</h3>
+    <div class="featured">
+      ${insightCard("cutCard", "Body weight and the cut", "scale", "--weight", b.cut, insightBody("cut", b), `<span class="when">${b.cut?.phase === "before" ? "starts" : "since"} ${esc(fmtShort(b.cut.target.start))}</span>`).replace('class="card insight"', 'class="card insight lead"')}
+      <article class="card glance" id="scorecardCard">
+        <div class="card-head">${label("This week at a glance", "load", "--load")}</div>
+        <table class="scorecard"><thead><tr><th></th><th>This week<br><span class="caption">so far</span></th><th>Last week</th><th>4-week avg</th></tr></thead>
+          <tbody>${sc.rows.map((r) => `<tr><th>${esc(r.label)}</th><td>${fmtCell(r.this_week, r.key)}</td><td><b>${fmtCell(r.last_week, r.key)}</b> ${arrow(r)}</td><td>${fmtCell(r.prior_4, r.key)}</td></tr>`).join("")}</tbody></table>
+      </article>
+    </div>
+    <div class="tiles">${deep.map((k) => tile(k, b)).join("")}</div>
+    <p class="caption board-foot">Targets are set in the dashboard's settings. Every figure links to how it was worked out; comparisons show their margin, and too little data says so instead of guessing.</p>`;
 }

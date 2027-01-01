@@ -512,9 +512,131 @@ export function standouts(b, n = 2) {
   return { featured: ["cut", ...ranked.slice(0, n).map((x) => x.key)], rest: ranked.slice(n).map((x) => x.key) };
 }
 
+// ---------- Executive view: three areas, KPIs against targets ----------
+
+// Targets the scorecards are judged against. Set by Daniel in the
+// "dashboard_targets" setting; these defaults are starting points, shown on
+// the page as targets, not as measurements.
+export const DEFAULT_TARGETS = { runs_per_week: 3, run_min_per_week: 90, adherence_pct: 85, sleep_h: 7.5, readiness: 75, gym_days_per_week: 4 };
+
+// Twelve weeks (Mon–Sun, the current week so far last), one row per week.
+export function weeklySeries({ workouts, runs, health, weights }, now = Date.now(), weeks = 12) {
+  const mon = tOf(mondayOf(iso(now)));
+  const days = dailyMeans(weights);
+  return Array.from({ length: weeks }, (_, i) => {
+    const a = mon - (weeks - 1 - i) * 7 * DAY, b = a + 7 * DAY;
+    const inR = (d) => { const t = tOf(d); return t >= a && t < b; };
+    const hs = health.filter((h) => inR(h.date));
+    const avgOf = (k) => { const v = hs.map((h) => h[k]).filter((x) => x != null).map(Number); return v.length ? mean(v) : null; };
+    const ws = workouts.filter((w) => inR(w.date)), rs = runs.filter((r) => inR(r.date));
+    const wd = days.filter((d) => d.t >= a && d.t < b && d.weight_kg != null);
+    const sl = avgOf("sleep_s");
+    return {
+      week: iso(a), partial: i === weeks - 1,
+      runs: rs.length, run_min: Math.round(sum(rs.map((r) => Number(r.duration_s ?? 0))) / 60),
+      gym_days: new Set(ws.map((w) => String(w.date).slice(0, 10))).size,
+      sets: sum(ws.map((w) => (w.exercises ?? []).flatMap(workingSets).length)),
+      sleep_h: sl == null ? null : r1(sl / 3600), readiness: avgOf("readiness_score") == null ? null : Math.round(avgOf("readiness_score")),
+      hrv: avgOf("hrv_last_night") == null ? null : r1(avgOf("hrv_last_night")), rhr: avgOf("resting_hr") == null ? null : r1(avgOf("resting_hr")),
+      load: avgOf("acute_load") == null ? null : Math.round(avgOf("acute_load")),
+      weight: wd.length ? r1(mean(wd.map((d) => d.weight_kg))) : null,
+    };
+  });
+}
+
+// A KPI against its target: "ok" when met, "attention" when within 15%,
+// "warn" beyond. `higher` says which way is better.
+export function kpiStatus(value, target, higher = true) {
+  if (value == null || target == null) return "info";
+  const gap = higher ? (value - target) / target : (target - value) / target;
+  return gap >= 0 ? "ok" : gap >= -0.15 ? "attention" : "warn";
+}
+
+// Usual range: mean ± 1 SD of the 60 days before the last 14.
+function usualRange(health, key, now) {
+  const v = health.filter((h) => h[key] != null && tOf(h.date) <= now - 14 * DAY && tOf(h.date) > now - 74 * DAY).map((h) => Number(h[key]));
+  const s = stats(v);
+  return s && s.n >= 20 ? { lo: r1(s.mean - s.sd), hi: r1(s.mean + s.sd), mean: r1(s.mean) } : null;
+}
+
+export function areas(b, health, now = Date.now(), targets = DEFAULT_TARGETS) {
+  const ser = b.series ?? [], full = ser.filter((w) => !w.partial), last4 = full.slice(-4), prev4 = full.slice(-8, -4);
+  const avg4 = (k, rows = last4) => { const v = rows.map((w) => w[k]).filter((x) => x != null); return v.length ? r1(mean(v)) : null; };
+  const delta = (k) => { const a = avg4(k), p = avg4(k, prev4); return a != null && p != null ? r1(a - p) : null; };
+  const spark = (k) => ser.map((w) => w[k]);
+  const K = (key, label, value, unit, target, targetText, status, d, sp) => ({ key, label, value, unit, target, target_text: targetText, status, delta: d, spark: sp });
+
+  // Fitness: running and overall training load.
+  const runsWk = avg4("runs"), runMin = avg4("run_min"), loadNow = b.overreach?.days?.at(-1)?.load_ratio ?? null;
+  const gap = b.running?.days_since;
+  const fitness = {
+    title: "Fitness", color: "--run",
+    kpis: [
+      K("runs", "Runs a week", runsWk, "", targets.runs_per_week, `target ${targets.runs_per_week}`, kpiStatus(runsWk, targets.runs_per_week), delta("runs"), spark("runs")),
+      K("run_min", "Run minutes a week", runMin, "min", targets.run_min_per_week, `target ${targets.run_min_per_week}`, kpiStatus(runMin, targets.run_min_per_week), delta("run_min"), spark("run_min")),
+      K("load", "Training load", loadNow != null ? `×${loadNow}` : null, "", null, "healthy range ×0.8–1.3", loadNow == null ? "info" : loadNow > 1.3 || loadNow < 0.8 ? "attention" : "ok", null, spark("load")),
+      K("gap", "Days since a run", gap ?? null, "days", 7, "target under 7", gap == null ? "info" : gap <= 7 ? "ok" : gap <= 21 ? "attention" : "warn", null, null),
+    ],
+    trend: { key: "run_min", label: "Run minutes per week", target: targets.run_min_per_week, type: "bar", color: "--run" },
+  };
+  fitness.headline = gap == null ? "No runs recorded yet."
+    : gap > 21 ? `Running has stopped: ${gap} days since the last run, so all training load now comes from the gym.`
+    : runMin >= targets.run_min_per_week ? `Running is on target: ${runMin} minutes a week over the last 4 weeks.`
+    : `Running is below target: ${runMin ?? 0} of ${targets.run_min_per_week} minutes a week over the last 4 weeks.`;
+  fitness.tone = fitness.kpis.some((k) => k.status === "warn") ? "warn" : fitness.kpis.some((k) => k.status === "attention") ? "attention" : "ok";
+
+  // Strength: plan delivery and progression.
+  const a = b.adherence, st = b.strength, gymWk = avg4("gym_days"), setsWk = avg4("sets");
+  const strength = {
+    title: "Strength", color: "--gym",
+    kpis: [
+      K("adherence", "Plan delivered", a?.enough ? a.avg_pct : null, "%", targets.adherence_pct, `target ${targets.adherence_pct}% of planned sets`, a?.enough ? kpiStatus(a.avg_pct, targets.adherence_pct) : "info", a?.enough ? a.weeks.at(-1).pct - a.weeks[0].pct : null, a?.enough ? a.weeks.map((w) => w.pct) : null),
+      K("progress", "Lifts progressing", st?.enough ? `${st.up}/${st.up + st.flat + st.down}` : null, "", null, "12 weeks, estimated 1-rep max", st?.enough ? (st.down > st.up ? "warn" : st.up >= (st.up + st.flat + st.down) / 2 ? "ok" : "attention") : "info", null, null),
+      K("gym_days", "Gym days a week", gymWk, "", targets.gym_days_per_week, `target ${targets.gym_days_per_week}`, kpiStatus(gymWk, targets.gym_days_per_week), delta("gym_days"), spark("gym_days")),
+      K("prs", "New bests, 30 days", b.prs?.count ?? 0, "", null, `${b.prs?.exercises ?? 0} exercises`, (b.prs?.count ?? 0) > 0 ? "ok" : "info", null, null),
+    ],
+    trend: { key: "sets", label: "Working sets per week", target: a?.enough ? a.planned_per_week : null, type: "bar", color: "--gym" },
+  };
+  const behind = a?.enough ? a.behind[0] : null;
+  strength.headline = st?.enough && a?.enough
+    ? `${st.up} of ${st.up + st.flat + st.down} main lifts are stronger over 12 weeks, on ${a.avg_pct}% of the planned sets${behind && behind.pct < 70 ? `; ${behind.muscle} is the gap at ${behind.pct}%` : ""}.`
+    : st?.summary ?? a?.summary ?? "Not enough gym data yet.";
+  strength.tone = strength.kpis.some((k) => k.status === "warn") ? "warn" : strength.kpis.some((k) => k.status === "attention") ? "attention" : "ok";
+
+  // Health: Garmin recovery metrics and body weight.
+  const hrvR = usualRange(health, "hrv_last_night", now), rhrR = usualRange(health, "resting_hr", now);
+  const recent = (k, n = 7) => { const v = health.filter((h) => h[k] != null && tOf(h.date) > now - n * DAY).map((h) => Number(h[k])); return v.length ? r1(mean(v)) : null; };
+  const hrv7 = recent("hrv_last_night"), rhr7 = recent("resting_hr"), sleep7 = recent("sleep_s") != null ? r1(recent("sleep_s") / 3600) : null, ready7 = recent("readiness_score") != null ? Math.round(recent("readiness_score")) : null;
+  const inRange = (v, r, higher) => (v == null || !r ? "info" : higher ? (v >= r.lo ? "ok" : v >= r.lo - (r.hi - r.lo) / 2 ? "attention" : "warn") : (v <= r.hi ? "ok" : v <= r.hi + (r.hi - r.lo) / 2 ? "attention" : "warn"));
+  const health_ = {
+    title: "Health", color: "--hrv",
+    kpis: [
+      K("hrv", "HRV, 7-day average", hrv7, "ms", hrvR?.lo, hrvR ? `usual ${hrvR.lo}–${hrvR.hi}` : "no baseline yet", inRange(hrv7, hrvR, true), delta("hrv"), spark("hrv")),
+      K("rhr", "Resting HR, 7-day", rhr7, "bpm", rhrR?.hi, rhrR ? `usual ${rhrR.lo}–${rhrR.hi}` : "no baseline yet", inRange(rhr7, rhrR, false), delta("rhr"), spark("rhr")),
+      K("sleep", "Sleep a night", sleep7, "h", targets.sleep_h, `target ${targets.sleep_h} h`, kpiStatus(sleep7, targets.sleep_h), delta("sleep_h"), spark("sleep_h")),
+      K("readiness", "Readiness, 7-day", ready7, "", targets.readiness, `target ${targets.readiness}`, kpiStatus(ready7, targets.readiness), delta("readiness"), spark("readiness")),
+    ],
+    trend: { key: "hrv", label: "HRV per week (ms)", band: hrvR, type: "line", color: "--hrv" },
+  };
+  const low = [hrv7 != null && hrvR && hrv7 < hrvR.lo && "HRV is below your usual range", rhr7 != null && rhrR && rhr7 > rhrR.hi && "resting HR is above normal", sleep7 != null && sleep7 < targets.sleep_h - 0.5 && `sleep is ${sleep7} h against ${targets.sleep_h}`].filter(Boolean);
+  const top = b.recovery?.enough && b.recovery.drivers[0]?.clear ? ` Your biggest lever: ${b.recovery.drivers[0].factor.toLowerCase()} (worth ${Math.abs(b.recovery.drivers[0].diff)} readiness points).` : "";
+  health_.headline = (low.length ? `Recovery is under pressure: ${low.join(", and ")}.` : "Recovery markers are in your normal range.") + top;
+  health_.tone = health_.kpis.some((k) => k.status === "warn") ? "warn" : health_.kpis.some((k) => k.status === "attention") ? "attention" : "ok";
+  return { fitness, strength, health: health_, targets };
+}
+
+// Four lines for the top of the page: the goal first, then one per area.
+export function executiveSummary(b) {
+  const c = b.cut, ar = b.areas;
+  const goal = !c?.enough ? null : c.phase === "before"
+    ? { area: "Goal", tone: c.tone, text: `Fat-loss cut starts ${nice(c.target.start)} at 0.4–0.5 kg a week; weight is ${c.rate_per_week > 0.1 ? "creeping up" : c.rate_per_week < -0.1 ? "already easing down" : "steady"} at ${c.rate_per_week > 0 ? "+" : "−"}${Math.abs(c.rate_per_week).toFixed(1)} kg a week in the run-up.` }
+    : { area: "Goal", tone: c.tone, text: c.summary };
+  return [goal, ...["fitness", "strength", "health"].map((k) => ar?.[k] && { area: ar[k].title, tone: ar[k].tone, text: ar[k].headline })].filter(Boolean);
+}
+
 // ---------- Everything together ----------
 
-export function buildBoard({ weights, health, workouts, runs, volumeRows, cut = DEFAULT_CUT }, now = Date.now()) {
+export function buildBoard({ weights, health, workouts, runs, volumeRows, cut = DEFAULT_CUT, targets = DEFAULT_TARGETS }, now = Date.now()) {
   const gymDates = new Set(workouts.map((w) => String(w.date).slice(0, 10)));
   const b = {
     cut: cutProgress(weights, cut, now),
@@ -532,6 +654,9 @@ export function buildBoard({ weights, health, workouts, runs, volumeRows, cut = 
   b.projection = projection(b.cut, now);
   b.headline = headline(b);
   b.standouts = standouts(b);
+  b.series = weeklySeries({ workouts, runs, health, weights }, now);
+  b.areas = areas(b, health, now, targets);
+  b.executive = executiveSummary(b);
   return b;
 }
 
@@ -541,7 +666,7 @@ const rawNum = (path) => `case when (${path}) ~ '^[0-9]+$' then (${path})::bigin
 
 export async function insightsBoard(today, now = Date.now()) {
   const plan = await getLiftingPlan();
-  const [weights, health, workouts, runs, holds, cutSetting] = await Promise.all([
+  const [weights, health, workouts, runs, holds, cutSetting, targetSetting] = await Promise.all([
     query(`select measured_at, weight_kg, fat_ratio, muscle_kg from weights where measured_at >= $1::date - 180 order by measured_at`, [today]),
     query(`select date::text, readiness_score, hrv_last_night, acute_load, sleep_s, sleep_score, resting_hr,
              ${rawNum("raw->'sleep'->'dailySleepDTO'->>'sleepStartTimestampLocal'")} as sleep_start_ms,
@@ -552,6 +677,7 @@ export async function insightsBoard(today, now = Date.now()) {
     query(`select date::text, duration_s, distance_km from activities where is_run order by date`),
     exerciseHolds(),
     getSetting("cut_goal"),
+    getSetting("dashboard_targets"),
   ]);
   const isHeld = (name) => !!holdFor(holds, name);
   const volumeRows = plan?.sessions ? muscleVolumeVsPlan(plan, workouts, today, 4, isHeld) : [];
@@ -561,5 +687,6 @@ export async function insightsBoard(today, now = Date.now()) {
     health: num(health, ["sleep_start_ms", "sleep_end_ms", "steps"]),
     workouts, runs: num(runs, ["duration_s", "distance_km"]), volumeRows,
     cut: { ...DEFAULT_CUT, ...(cutSetting ?? {}) },
+    targets: { ...DEFAULT_TARGETS, ...(targetSetting ?? {}) },
   }, now);
 }
